@@ -14,7 +14,6 @@
 // hanya untuk mencoba alur UI. Layar menampilkan label simulasi dengan jelas.
 import { getIdToken } from '@react-native-firebase/auth';
 import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 
 import { auth } from '../lib/firebase';
 import { buatTemplatePraktikan, type BarisImport } from '../utils/excelPraktikan';
@@ -37,6 +36,31 @@ export type HasilImport = {
 };
 
 export class ImportError extends Error {}
+
+const PESAN_PERLU_BUILD = 'Fitur ini butuh versi aplikasi terbaru. Pasang dev build EAS terbaru lalu coba lagi.';
+
+// Modul native dimuat saat dipakai, bukan saat file dibaca: dev build lama yang belum memuat modul
+// ini tetap bisa membuka aplikasi (pola yang sama dengan QrScannerPresensi / ExpoCamera).
+type ModulSharing = typeof import('expo-sharing');
+type ModulPicker = typeof import('expo-document-picker');
+
+function muatSharing(): ModulSharing {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-sharing') as ModulSharing;
+  } catch {
+    throw new ImportError(PESAN_PERLU_BUILD);
+  }
+}
+
+export function muatDocumentPicker(): ModulPicker {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-document-picker') as ModulPicker;
+  } catch {
+    throw new ImportError(PESAN_PERLU_BUILD);
+  }
+}
 
 /** ID job baru per konfirmasi. Dipakai ulang saat kirim ulang supaya backend tidak membuat akun ganda. */
 export function buatImportJobId(): string {
@@ -127,6 +151,7 @@ export async function bagikanTemplate(): Promise<void> {
   if (file.exists) file.delete();
   file.create();
   await file.write(buatTemplatePraktikan());
+  const Sharing = muatSharing();
   if (!(await Sharing.isAvailableAsync())) {
     throw new ImportError('Fitur bagikan file tidak tersedia di perangkat ini.');
   }

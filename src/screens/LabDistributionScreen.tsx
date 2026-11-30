@@ -3,7 +3,6 @@
 // tolak) → konfirmasi → backend membuat akun → hasil per baris.
 // Password hanya disimpan di memori layar ini, tidak pernah ditampilkan utuh di daftar maupun di log.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -33,6 +32,7 @@ import {
   bagikanTemplate,
   buatImportJobId,
   kirimImportPraktikan,
+  muatDocumentPicker,
   type HasilBaris,
   type HasilImport,
 } from '../services/labDistributionService';
@@ -102,6 +102,13 @@ export default function LabDistributionScreen() {
   };
 
   const pilihFile = async () => {
+    let DocumentPicker: ReturnType<typeof muatDocumentPicker>;
+    try {
+      DocumentPicker = muatDocumentPicker();
+    } catch (e) {
+      Alert.alert('Perlu versi terbaru', (e as Error).message);
+      return;
+    }
     const pilih = await DocumentPicker.getDocumentAsync({
       type: [MIME_XLSX, 'application/octet-stream'],
       copyToCacheDirectory: true,
