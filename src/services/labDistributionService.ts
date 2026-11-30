@@ -1,15 +1,30 @@
-// SRS-40 & SRS-41 — Service distribusi (bagian UI/integrasi endpoint, Programmer 2).
+// SRS-40 & SRS-41 — Service distribusi (Programmer 2: UI, parsing, validasi awal, integrasi endpoint,
+// dan logika backend). Dikerjakan paralel dengan SRS-37 (PM); perubahan role system dan
+// firestore.rules WAJIB dikoordinasikan dengan PM lebih dulu.
 // Aplikasi TIDAK menulis akun maupun keanggotaan kelas sendiri. Semua perubahan dikirim ke backend
-// tepercaya (usulan: Cloud Functions + Firebase Admin SDK, milik PM). Backend memverifikasi ID token,
-// role Aslab dan cakupannya, memvalidasi ulang, lalu menulis Auth/Firestore.
+// tepercaya (Cloud Functions + Firebase Admin SDK) yang memvalidasi ulang semua data dari aplikasi.
 //
-// KONTRAK DRAF (final disepakati bersama PM). Semua: POST {EXPO_PUBLIC_BACKEND_URL}/<endpoint>,
+// ALUR BACKEND (disepakati dengan PM), berlaku untuk ketiga endpoint:
+//   1. Aslab mengunggah Excel; aplikasi mem-parsing & memvalidasi awal, lalu mengirim baris yang diterima.
+//   2. Backend memverifikasi ID token dan memastikan role pemanggil = aslab.
+//   3. Backend memeriksa Aslab tersebut berwenang mengelola lab/kelas yang dituju (per baris).
+//   4. Backend membuat akun Firebase Authentication (khusus /bulkImportPraktikan).
+//   5. Backend membuat/memperbarui profil & keanggotaan di Firestore.
+//
+// KONTRAK DRAF. Semua: POST {EXPO_PUBLIC_BACKEND_URL}/<endpoint>,
 // header Authorization: Bearer <Firebase ID token>, body JSON, jobId sama untuk kirim ulang (idempotency).
+// Error umum: 401 token tidak valid, 403 bukan aslab / di luar cakupan → aplikasi menampilkan pesan.
 //
 // 1. /bulkImportPraktikan (SRS-40, dokumen Sprint 4 bagian 7.2)
 //    Body:  { jobId, praktikum, rows: [{ nama, nim, email, password, kelas }] }
 //    Respon: { total, success, failed, results: [{ key: nim, status, reason? }] }  — TANPA password.
-//    Backend: buat akun Auth + users/{uid} (role praktikan) + masukkan ke kelas {praktikum, kelas}.
+//    Backend per baris: buat akun Auth, lalu dalam satu batch tulis 3 lokasi (sama seperti addPeserta):
+//      a. users/{uid}                        { nama, nim, email, role: 'praktikan', kelasIds: [kelasId] }
+//      b. classes/{kelasId}.pesertaIds       arrayUnion(uid)
+//      c. classes/{kelasId}/peserta/{uid}    { nama, nim, ditambahkanPada }
+//    kelasId = `${slugPraktikum(praktikum)}_${kelas}`. Tolak baris bila: kelas belum ada, Aslab tidak
+//    berwenang, NIM/email sudah terdaftar, atau bentrok kelas lain di praktikum yang sama.
+//    Password tidak pernah dikembalikan maupun dicatat di log.
 //
 // 2. /distribusiAsprak (SRS-41, akun Asprak SUDAH ADA)
 //    Body:  { jobId, praktikum, rows: [{ email, kelas }] }
