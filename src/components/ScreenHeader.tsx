@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { text } from '../constants/theme';
 import LogoutButton from '../navigation/LogoutButton';
 import NotificationButton from '../navigation/NotificationButton';
-import ProfileButton from '../navigation/ProfileButton';
 import TemaButton from '../navigation/TemaButton';
 
 type Props = {
@@ -25,7 +24,6 @@ export default function ScreenHeader({ title, right }: Props) {
         {right}
         <NotificationButton />
         <TemaButton />
-        <ProfileButton />
         <LogoutButton />
       </View>
     </View>
