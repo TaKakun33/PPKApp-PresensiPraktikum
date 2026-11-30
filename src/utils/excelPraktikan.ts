@@ -125,39 +125,25 @@ export function bacaSheetPertama(bytes: Uint8Array): string[][] {
   return baris;
 }
 
-/** Ubah isi sheet menjadi baris import. Header wajib memuat semua KOLOM_TEMPLATE (urutan bebas). */
-export function barisDariSheet(sheet: string[][]): BarisImport[] {
+export type BarisMentah = { nomorBaris: number; sel: (kolom: string) => string };
+
+/**
+ * Baca tabel dengan header di baris tak-kosong pertama. Semua kolomWajib harus ada (urutan bebas,
+ * huruf besar/kecil diabaikan); kolom lain diabaikan supaya kolom tambahan di masa depan tidak merusak.
+ * Dipakai oleh template praktikan dan template Asprak.
+ */
+export function bacaTabel(sheet: string[][], kolomWajib: readonly string[]): BarisMentah[] {
   const idxHeader = sheet.findIndex((r) => r.some((v) => v.trim() !== ''));
   if (idxHeader < 0) throw new ExcelError('File Excel kosong.');
   const header = sheet[idxHeader].map((h) => h.trim().toLowerCase());
-  const posisi = {} as Record<KolomTemplate, number>;
-  const hilang: string[] = [];
-  for (const k of KOLOM_TEMPLATE) {
-    const i = header.indexOf(k);
-    if (i < 0) hilang.push(k);
-    posisi[k] = i;
-  }
+  const hilang = kolomWajib.filter((k) => !header.includes(k));
   if (hilang.length) {
     throw new ExcelError(`Kolom wajib tidak ditemukan: ${hilang.join(', ')}. Gunakan template dari aplikasi.`);
   }
-
-  const hasil: BarisImport[] = [];
+  const hasil: BarisMentah[] = [];
   sheet.slice(idxHeader + 1).forEach((r, i) => {
     if (!r.some((v) => v.trim() !== '')) return; // lewati baris kosong
-    const ambil = (k: KolomTemplate) => (r[posisi[k]] ?? '').trim();
-    hasil.push({
-      id: `r${idxHeader + i + 2}`,
-      nomorBaris: idxHeader + i + 2,
-      data: {
-        nama: ambil('nama').replace(/\s+/g, ' '),
-        nim: ambil('nim'),
-        email: ambil('email').toLowerCase(),
-        password: r[posisi.password] ?? '', // password tidak di-trim: spasi bisa disengaja
-        kelas: ambil('kelas').toUpperCase(),
-      },
-      keputusan: 'terima',
-      masalah: [],
-    });
+    hasil.push({ nomorBaris: idxHeader + i + 2, sel: (k) => r[header.indexOf(k)] ?? '' });
   });
   if (hasil.length === 0) throw new ExcelError('Tidak ada baris data di bawah header.');
   if (hasil.length > MAKS_BARIS) {
@@ -166,9 +152,26 @@ export function barisDariSheet(sheet: string[][]): BarisImport[] {
   return hasil;
 }
 
+/** Ubah isi sheet menjadi baris import praktikan. */
+export function barisDariSheet(sheet: string[][]): BarisImport[] {
+  return bacaTabel(sheet, KOLOM_TEMPLATE).map(({ nomorBaris, sel }) => ({
+    id: `r${nomorBaris}`,
+    nomorBaris,
+    data: {
+      nama: sel('nama').trim().replace(/\s+/g, ' '),
+      nim: sel('nim').trim(),
+      email: sel('email').trim().toLowerCase(),
+      password: sel('password'), // password tidak di-trim: spasi bisa disengaja
+      kelas: sel('kelas').trim().toUpperCase(),
+    },
+    keputusan: 'terima',
+    masalah: [],
+  }));
+}
+
 // ── Validasi ──────────────────────────────────────────────────────────────────
 
-const POLA_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const POLA_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const POLA_NIM = /^[0-9]{5,20}$/;
 
 /** Masalah satu baris tanpa melihat baris lain. */
