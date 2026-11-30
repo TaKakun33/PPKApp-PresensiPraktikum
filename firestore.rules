@@ -31,6 +31,25 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/sessionCodes/$(sessionId)).data;
     }
 
+    // Validasi lokasi presensi di SERVER (SRS-27): jarak dihitung dari koordinat yang dikirim
+    // perangkat ke koordinat lab sesi, bukan dari angka jarakMeter kiriman aplikasi.
+    // Pendekatan bidang datar (akurat untuk radius <= 200 m): 1 derajat lintang = 111.320 m,
+    // 1 derajat bujur = 110.480 m (cos 7 derajat LS, area Semarang). Dibandingkan dalam kuadrat
+    // supaya tidak perlu akar.
+    function dalamRadiusLab(d) {
+      let lab = get(/databases/$(database)/documents/labs/$(sessionOf(d.sessionId).labKode)).data;
+      let dLat = (d.lokasi.lat - lab.lat) * 111320.0;
+      let dLng = (d.lokasi.lng - lab.lng) * 110480.0;
+      return d.lokasi is map
+        && d.lokasi.keys().hasOnly(['lat', 'lng'])
+        && d.lokasi.lat is number
+        && d.lokasi.lng is number
+        && d.akurasiMeter is number
+        && d.akurasiMeter >= 0
+        && d.jarakMeter is number
+        && dLat * dLat + dLng * dLng <= lab.radiusMeter * lab.radiusMeter;
+    }
+
     function classOf(kelasId) {
       return get(/databases/$(database)/documents/classes/$(kelasId)).data;
     }
@@ -218,7 +237,7 @@ service cloud.firestore {
     }
 
     // --- labs ---------------------------------------------------------------
-    // Ruangan lab praktikum: labs/{kode} = { kode, nama, kapasitas }, kode A, B, C, D, AP.
+    // Ruangan lab praktikum: labs/{kode} = { kode, nama, kapasitas }, kode AP, B, C, D (Lab A tidak ada).
     // Asisten hanya dapat memperbarui koordinat dan radius; dokumen tetap dibuat admin.
     match /labs/{kode} {
       allow read: if signedIn();
@@ -359,10 +378,11 @@ service cloud.firestore {
     // asistenId = pembuat sesi (tidak berubah). Jadwal wajib memakai lab + slot 2 jam dan memegang
     // satu dokumen labBookings yang ditulis pada batch yang sama.
     match /sessions/{sessionId} {
-      allow read: if signedIn() && (
-        (isAsisten() && request.auth.uid in asistenIdsOf(classOf(resource.data.kelasId)))
-        || (isPraktikan() && resource.data.kelasId in myProfile().get('kelasIds', []))
-      );
+      // Baca: semua pengguna yang login (Sprint 3, SRS-32). Dipakai tab Peta untuk menampilkan
+      // praktikum yang sedang berlangsung / berikutnya di setiap lab, lintas kelas. Dokumen sesi
+      // hanya berisi data jadwal; kode presensi ada di koleksi terpisah (sessionCodes) dan tetap
+      // tertutup untuk praktikan.
+      allow read: if signedIn();
 
       allow create: if isAsisten()
         && request.resource.data.keys().hasOnly([
@@ -444,25 +464,26 @@ service cloud.firestore {
     }
 
     // --- sessionCodes -------------------------------------------------------
-    // Kode unik presensi per sesi: sessionCodes/{sessionId} = { sessionId, asistenId, kode, createdAt }
-    // `kode` = 5 karakter huruf besar/angka, dibuat saat sesi dibuka (sessionService.openSession).
-    // Dibaca HANYA oleh asisten pengampu kelas sesi (pembuat atau partner); praktikan tidak bisa membacanya. Praktikan mengirim kode
-    // di dokumen presensinya dan rules attendances yang mencocokkannya.
-    // Pakai get (bukan resource.data) supaya aman dibaca saat dokumennya belum ada.
-    // Dibuat bersama perubahan status sesi menjadi `dibuka` dalam satu batch, karena itu status
-    // sesi diperiksa dengan getAfter. Kode tidak bisa diubah atau dihapus (update/delete ditolak).
+    // Kode unik presensi per sesi: sessionCodes/{sessionId} = { sessionId, dibuatOleh, kode, expiresAt, createdAt }
+    // `kode` = 5 karakter huruf besar/angka, dibuat saat sesi dibuka dan ditampilkan lewat QR.
+    // Dibaca HANYA oleh asisten pengampu kelas sesi. Praktikan tidak bisa membacanya langsung:
+    // kode didapat dengan memindai QR dari asisten (atau kode yang dibagikan asisten), lalu
+    // dicocokkan oleh rules attendances. Pakai get (bukan resource.data) agar aman saat belum ada.
+    // Dibuat bersama perubahan status sesi menjadi `dibuka` dalam satu batch. Kode tidak bisa diubah
+    // atau dihapus (update/delete ditolak).
     match /sessionCodes/{sessionId} {
       allow get: if isPengampuSesi(sessionId);
       allow list: if false;
 
       allow create: if isAsisten()
-        && request.resource.data.keys().hasOnly(['sessionId', 'asistenId', 'kode', 'createdAt'])
-        && request.resource.data.keys().hasAll(['sessionId', 'asistenId', 'kode', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['sessionId', 'dibuatOleh', 'kode', 'expiresAt', 'createdAt'])
+        && request.resource.data.keys().hasAll(['sessionId', 'dibuatOleh', 'kode', 'expiresAt', 'createdAt'])
         && request.resource.data.sessionId == sessionId
-        && request.resource.data.asistenId == request.auth.uid
+        && request.resource.data.dibuatOleh == request.auth.uid
         && request.resource.data.kode is string
         && request.resource.data.kode.matches('^[A-Z0-9]{5}$')
         && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt > request.time
         && isPengampuSesi(sessionId)
         && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'dibuka';
 
@@ -490,8 +511,8 @@ service cloud.firestore {
       );
 
       allow create: if isPraktikan()
-        && request.resource.data.keys().hasOnly(['sessionId', 'kelasId', 'userId', 'nama', 'nim', 'waktuHadir', 'kode'])
-        && request.resource.data.keys().hasAll(['sessionId', 'kelasId', 'userId', 'nama', 'nim', 'waktuHadir', 'kode'])
+        && request.resource.data.keys().hasOnly(['sessionId', 'kelasId', 'userId', 'nama', 'nim', 'waktuHadir', 'kode', 'lokasi', 'akurasiMeter', 'jarakMeter'])
+        && request.resource.data.keys().hasAll(['sessionId', 'kelasId', 'userId', 'nama', 'nim', 'waktuHadir', 'kode', 'lokasi', 'akurasiMeter', 'jarakMeter'])
         && request.resource.data.sessionId is string
         && request.resource.data.userId == request.auth.uid
         && attId == (request.resource.data.sessionId + '_' + request.auth.uid)
@@ -505,7 +526,11 @@ service cloud.firestore {
         && !(exists(/databases/$(database)/documents/leaveRequests/$(attId))
              && get(/databases/$(database)/documents/leaveRequests/$(attId)).data.status == 'diterima')
         && request.resource.data.kode == codeOf(request.resource.data.sessionId).kode
-        && request.resource.data.waktuHadir == request.time;
+        // Kode/QR hanya berlaku sampai akhir jam sesi (expiresAt).
+        && codeOf(request.resource.data.sessionId).expiresAt > request.time
+        && request.resource.data.waktuHadir == request.time
+        // Validasi lokasi (SRS-27): jarak dihitung server dari koordinat perangkat ke lab.
+        && dalamRadiusLab(request.resource.data);
 
       // Presensi oleh asisten pengampu kelas sesi, pembuat maupun partner (attendanceService.checkInManual).
       // Aturan yang sama seperti presensi sendiri (satu per praktikan per sesi, hanya saat sesi

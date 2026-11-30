@@ -1,26 +1,39 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import PrimaryButton from '../components/PrimaryButton';
+import QrScannerPresensi from '../components/QrScannerPresensi';
 import ScreenHeader from '../components/ScreenHeader';
 import StatusBadge from '../components/StatusBadge';
 import SuccessBottomSheet from '../components/SuccessBottomSheet';
-import { STATUS_LABEL } from '../constants/colors';
 import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
-import { STATUS_IZIN, STATUS_SESI } from '../lib/constants';
+import { STATUS_IZIN, STATUS_LABEL, STATUS_SESI } from '../lib/constants';
 import type { StatusIzin } from '../lib/constants';
 import type { Session } from '../lib/types';
-import { checkIn, subscribeCheckInState } from '../services/attendanceService';
+import { checkIn, jamSesiSudahLewat, subscribeCheckInState } from '../services/attendanceService';
+import { ambilStatusLokasi, hitungJarakKeLab, pesanStatusLokasi, type LokasiStatus } from '../services/lokasiService';
+import { parsingPayloadQR } from '../services/sessionCodeService';
 import { subscribeSessions } from '../services/sessionService';
+import { getLabs } from '../services/labService';
+import { withTimeout } from '../services/serviceUtils';
 import { formatJam } from '../utils/format';
 import { KODE_PRESENSI_PANJANG, kodePresensiValid, normalisasiKode } from '../utils/kodePresensi';
+import { koordinatValid } from '../utils/aktivitasLab';
+import { formatJarakMeter } from '../utils/geo';
+
+/** Batas menunggu data lab dari Firestore supaya layar tidak macet saat koneksi buruk. */
+const BATAS_MUAT_LAB_MS = 12000;
+/** Seberapa sering "sekarang" dicek ulang agar tombol presensi mati sendiri saat jam sesi berakhir. */
+const DETAK_JAM_MS = 10000;
+
+type LabInfo = { lat: number | null; lng: number | null; radiusMeter: number | null; nama: string | null };
 
 type Props = {
   route?: {
@@ -54,6 +67,43 @@ export default function CheckInScreen({ route }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   // Kode unik 5 karakter dari asisten; selalu disimpan dalam huruf besar.
   const [kode, setKode] = useState('');
+
+  // Lokasi & radius (SRS-27, SRS-28)
+  // lokasiRaw: hasil pembacaan perangkat (null = sedang memeriksa). Jarak & status radius diturunkan
+  // dari lokasiRaw + labInfo di bawah, jadi urutan datangnya dua data ini tidak berpengaruh.
+  const [lokasiRaw, setLokasiRaw] = useState<LokasiStatus | null>(null);
+  const [labInfo, setLabInfo] = useState<LabInfo | null>(null);
+  const [labMuat, setLabMuat] = useState<'memuat' | 'siap' | 'gagal'>('memuat');
+  const [refreshLokasiKey, setRefreshLokasiKey] = useState(0);
+  const [qrVisible, setQrVisible] = useState(false);
+  const [fokus, setFokus] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [kodeFocused, setKodeFocused] = useState(false);
+  const kodeInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const [sekarang, setSekarang] = useState(() => Date.now());
+  const navigation = useNavigation();
+
+  useFocusEffect(
+    useCallback(() => {
+      setFokus(true);
+      setManualMode(false);
+      setQrVisible(false);
+      return () => {
+        setFokus(false);
+        setQrVisible(false);
+        setManualMode(false);
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    const nav = navigation as { addListener?: (ev: string, cb: () => void) => () => void };
+    if (typeof nav?.addListener !== 'function') return;
+    return nav.addListener('tabPress', () => {
+      setManualMode(false);
+      setQrVisible(false);
+    });
+  }, [navigation]);
 
   useEffect(() => {
     if (paramSessionId || !profile || profile.role !== 'praktikan') {
@@ -104,6 +154,91 @@ export default function CheckInScreen({ route }: Props) {
       unsubscribe();
     };
   }, [sessionId, uid, reloadKey]);
+
+  const labKode = session?.labKode;
+
+  // Muat lokasi lab sesi (SRS-27). Gagal / lambat ditampilkan sebagai banner, bukan layar macet.
+  useEffect(() => {
+    if (!sessionId || !labKode) return;
+
+    let aktif = true;
+    withTimeout(getLabs(), BATAS_MUAT_LAB_MS)
+      .then((labs) => {
+        if (!aktif) return;
+        const lab = labs.find((l) => l.kode === labKode);
+        setLabInfo(
+          lab ? { lat: lab.lat, lng: lab.lng, radiusMeter: lab.radiusMeter, nama: lab.nama } : null
+        );
+        setLabMuat('siap');
+      })
+      .catch(() => {
+        if (aktif) setLabMuat('gagal');
+      });
+    return () => {
+      aktif = false;
+    };
+  }, [sessionId, labKode, refreshLokasiKey]);
+
+  // Jam sesi: tombol presensi harus mati sendiri begitu jam selesai lewat (kode ikut kedaluwarsa).
+  const sesiDibukaAktif = session?.status === STATUS_SESI.DIBUKA;
+  useEffect(() => {
+    if (!sesiDibukaAktif) return;
+    const timer = setInterval(() => setSekarang(Date.now()), DETAK_JAM_MS);
+    return () => clearInterval(timer);
+  }, [sesiDibukaAktif]);
+  const jamSesiHabis = sesiDibukaAktif && jamSesiSudahLewat(session, sekarang);
+
+  // Kamera QR terbuka otomatis saat tab Presensi aktif dan ada sesi dibuka yang masih bisa dihadiri,
+  // kecuali praktikan memilih "Absensi Manual".
+  const bisaScanOtomatis =
+    !!sessionId &&
+    !loading &&
+    !!session &&
+    session.status === STATUS_SESI.DIBUKA &&
+    !attended &&
+    izinStatus !== STATUS_IZIN.DITERIMA &&
+    !jamSesiHabis;
+  const tampilScanner =
+    bisaScanOtomatis &&
+    ((fokus && !manualMode && !showSuccess && !isSubmitting) || qrVisible);
+
+  // Cek lokasi perangkat selama sesi Dibuka dan praktikan masih bisa presensi (SRS-27, SRS-28).
+  // Diulang lewat tombol "Perbarui lokasi" (refreshLokasiKey).
+  const perluLokasi = sesiDibukaAktif && !attended && izinStatus !== STATUS_IZIN.DITERIMA && !jamSesiHabis;
+  useEffect(() => {
+    if (!perluLokasi) return;
+
+    let aktif = true;
+    ambilStatusLokasi()
+      .then((status) => {
+        if (aktif) setLokasiRaw(status);
+      })
+      .catch(() => {
+        if (aktif) setLokasiRaw({ status: 'error', message: 'Lokasi perangkat belum bisa dibaca. Coba perbarui lokasi.' });
+      });
+    return () => {
+      aktif = false;
+    };
+  }, [perluLokasi, refreshLokasiKey]);
+
+  const perbaruiLokasi = () => {
+    setLokasiRaw(null);
+    setLabMuat('memuat');
+    setRefreshLokasiKey((key) => key + 1);
+  };
+
+  // Turunan: data lab lengkap? sudah dalam radius?
+  const labLengkap =
+    !!labInfo &&
+    koordinatValid(labInfo.lat, labInfo.lng) &&
+    typeof labInfo.radiusMeter === 'number' &&
+    labInfo.radiusMeter > 0;
+  const labBelumDiatur = !!session && (!labKode || (labMuat === 'siap' && !labLengkap));
+  const jarakLab =
+    lokasiRaw?.status === 'siap' && labInfo && labLengkap
+      ? hitungJarakKeLab(lokasiRaw.lokasi, labInfo.lat as number, labInfo.lng as number, labInfo.radiusMeter as number)
+      : null;
+  const posisiPerangkat = lokasiRaw?.status === 'siap' ? lokasiRaw.lokasi : null;
 
   if (!sessionId && error) {
     return (
@@ -215,17 +350,54 @@ export default function CheckInScreen({ route }: Props) {
     buttonLabel = "Ditutup";
     reason = "Sesi sudah ditutup.";
     canPress = false;
+  } else if (isDibuka && jamSesiHabis) {
+    buttonLabel = "Waktu Habis";
+    reason = "Jam sesi sudah berakhir, jadi kode presensi tidak berlaku lagi. Hubungi asisten jika kamu perlu dicatat hadir.";
+    canPress = false;
   } else if (isDibuka) {
     buttonLabel = isSubmitting ? "Memproses..." : "Presensi Sekarang";
-    canPress = !isSubmitting && kodePresensiValid(kode);
+    const lokasiValid = jarakLab?.dalamRadius === true;
+    canPress = !isSubmitting && kodePresensiValid(kode) && lokasiValid;
     if (!isSubmitting && !kodePresensiValid(kode)) {
       reason = `Masukkan kode presensi ${KODE_PRESENSI_PANJANG} karakter dari asisten.`;
+    } else if (!isSubmitting && !lokasiValid) {
+      if (labBelumDiatur) {
+        reason = "Lokasi lab belum diatur, jadi presensi belum bisa dilakukan. Hubungi asisten.";
+      } else if (labMuat === 'gagal') {
+        reason = "Data lokasi lab gagal dimuat. Ketuk Perbarui lokasi untuk mencoba lagi.";
+      } else if (lokasiRaw && lokasiRaw.status !== 'siap') {
+        reason = `${pesanStatusLokasi(lokasiRaw)} Lalu ketuk Perbarui lokasi.`;
+      } else if (jarakLab && !jarakLab.dalamRadius) {
+        reason = `Kamu di luar radius lab (${formatJarakMeter(jarakLab.jarakMeter)}). Pindah ke dalam lab lalu ketuk Perbarui lokasi.`;
+      }
     }
   }
 
-  const handleCheckIn = async () => {
-    if (!canPress || isSubmitting) return;
+  // Form presensi (kode, banner lokasi) hanya tampil selama praktikan memang masih bisa presensi.
+  const tampilFormPresensi = isDibuka && !attended && !izinDiterima && !jamSesiHabis;
 
+  // Isi banner lokasi mengikuti kondisi nyata: memuat, lab belum diatur / gagal dimuat, error perangkat,
+  // di luar radius, atau di dalam radius.
+  let bannerLokasi: { icon: 'location-outline' | 'alert-circle-outline'; warna: string; teks: string; bisaPerbarui: boolean } | null = null;
+  if (tampilFormPresensi) {
+    if (labBelumDiatur) {
+      bannerLokasi = { icon: 'alert-circle-outline', warna: colors.danger, teks: 'Lokasi lab belum diatur', bisaPerbarui: true };
+    } else if (labMuat === 'gagal') {
+      bannerLokasi = { icon: 'alert-circle-outline', warna: colors.danger, teks: 'Data lokasi lab gagal dimuat', bisaPerbarui: true };
+    } else if (lokasiRaw === null || labMuat === 'memuat') {
+      bannerLokasi = null; // sedang memeriksa; ditampilkan terpisah di bawah
+    } else if (lokasiRaw.status !== 'siap') {
+      bannerLokasi = { icon: 'alert-circle-outline', warna: colors.danger, teks: pesanStatusLokasi(lokasiRaw), bisaPerbarui: true };
+    } else if (jarakLab) {
+      bannerLokasi = jarakLab.dalamRadius
+        ? { icon: 'location-outline', warna: colors.success, teks: `Di dalam radius lab (${formatJarakMeter(jarakLab.jarakMeter)})`, bisaPerbarui: true }
+        : { icon: 'alert-circle-outline', warna: colors.danger, teks: `Di luar radius lab (${formatJarakMeter(jarakLab.jarakMeter)})`, bisaPerbarui: true };
+    }
+  }
+  const lokasiSedangDiperiksa = tampilFormPresensi && !bannerLokasi;
+
+  // Kirim presensi dengan kode tertentu. Dipakai tombol Presensi (kode ketik) dan hasil scan QR.
+  const kirimPresensi = async (kodeDipakai: string) => {
     setIsSubmitting(true);
     const result = await checkIn(
       session.id,
@@ -234,7 +406,13 @@ export default function CheckInScreen({ route }: Props) {
         name: profile?.nama,
         nim: profile?.nim,
       },
-      kode
+      kodeDipakai,
+      posisiPerangkat ? {
+        lat: posisiPerangkat.lat,
+        lng: posisiPerangkat.lng,
+        akurasiMeter: posisiPerangkat.akurasiMeter,
+      } : undefined,
+      jarakLab?.jarakMeter
     );
 
     setIsSubmitting(false);
@@ -246,6 +424,58 @@ export default function CheckInScreen({ route }: Props) {
     } else {
       Alert.alert("Presensi Gagal", result.message);
     }
+  };
+
+  const handleCheckIn = () => {
+    if (!canPress || isSubmitting) return;
+    void kirimPresensi(kode);
+  };
+
+  const handleScanQR = () => {
+    setManualMode(false);
+    setQrVisible(true);
+  };
+
+  const pindahKeManual = () => {
+    setQrVisible(false);
+    setManualMode(true);
+  };
+
+  // Hasil scan langsung dikirim sebagai presensi: praktikan langsung melihat berhasil atau gagal,
+  // tanpa mengisi kotak kode dan tanpa menekan tombol Presensi lagi.
+  const handleScanResult = (payload: string) => {
+    setQrVisible(false);
+    setManualMode(true);
+    if (isSubmitting) return;
+    const parsed = parsingPayloadQR(payload);
+    if (!parsed) {
+      Alert.alert('QR Tidak Valid', 'Format kode QR tidak dikenali.');
+      return;
+    }
+    if (parsed.sessionId !== session.id) {
+      Alert.alert('QR Salah Sesi', 'Kode QR ini bukan untuk sesi praktikum yang sedang Anda buka.');
+      return;
+    }
+    // Pemeriksaan sama dengan tombol Presensi; bila gagal, alasannya langsung ditampilkan.
+    let gagal: string | null = null;
+    if (jamSesiHabis) {
+      gagal = 'Jam sesi sudah berakhir, jadi kode presensi tidak berlaku lagi. Hubungi asisten jika kamu perlu dicatat hadir.';
+    } else if (labBelumDiatur) {
+      gagal = 'Lokasi lab belum diatur, jadi presensi belum bisa dilakukan. Hubungi asisten.';
+    } else if (labMuat === 'gagal') {
+      gagal = 'Data lokasi lab gagal dimuat. Ketuk Perbarui lokasi lalu scan ulang.';
+    } else if (lokasiRaw && lokasiRaw.status !== 'siap') {
+      gagal = `${pesanStatusLokasi(lokasiRaw)} Lalu ketuk Perbarui lokasi dan scan ulang.`;
+    } else if (!jarakLab) {
+      gagal = 'Lokasi masih diperiksa. Tunggu sebentar lalu scan ulang.';
+    } else if (!jarakLab.dalamRadius) {
+      gagal = `Kamu di luar radius lab (${formatJarakMeter(jarakLab.jarakMeter)}). Pindah ke dalam lab lalu scan ulang.`;
+    }
+    if (gagal) {
+      Alert.alert('Presensi Gagal', gagal);
+      return;
+    }
+    void kirimPresensi(parsed.kode);
   };
 
   const waktu =
@@ -299,29 +529,87 @@ export default function CheckInScreen({ route }: Props) {
             </View>
           </View>
 
-          {isDibuka && !attended && !izinDiterima ? (
+          {bannerLokasi ? (
+            <View style={styles.lokasiBanner}>
+              <Ionicons name={bannerLokasi.icon} size={16} color={bannerLokasi.warna} />
+              <Text style={[styles.lokasiTe, styles.lokasiTeks]}>{bannerLokasi.teks}</Text>
+              {bannerLokasi.bisaPerbarui ? (
+                <Pressable
+                  onPress={perbaruiLokasi}
+                  disabled={isSubmitting}
+                  accessibilityRole="button"
+                  accessibilityLabel="Perbarui lokasi"
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.perbarui, pressed && styles.perbaruiDitekan]}
+                >
+                  <Ionicons name="refresh-outline" size={14} color={colors.primary} />
+                  <Text style={styles.perbaruiTeks}>Perbarui lokasi</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : lokasiSedangDiperiksa ? (
+            <View style={styles.lokasiBanner}>
+              <ActivityIndicator size="small" color={colors.textSecondary} />
+              <Text style={[styles.lokasiTe, styles.lokasiTeks]}>Memeriksa lokasi...</Text>
+            </View>
+          ) : null}
+
+          {tampilFormPresensi ? (
             <View style={styles.kodeSection}>
               <Text style={styles.kodeLabel}>Kode presensi</Text>
-              <TextInput
-                style={styles.kodeInput}
-                value={kode}
-                onChangeText={(t) => setKode(normalisasiKode(t))}
-                placeholder="• • • • •"
-                placeholderTextColor={colors.placeholder}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={KODE_PRESENSI_PANJANG}
-                editable={!isSubmitting}
-                returnKeyType="done"
-                onSubmitEditing={handleCheckIn}
-                accessibilityLabel="Kode presensi dari asisten"
+              <Pressable
+                style={styles.kodeRow}
+                onPress={() => kodeInputRef.current?.focus()}
+                accessible={false}
+              >
+                {Array.from({ length: KODE_PRESENSI_PANJANG }).map((_, idx) => {
+                  const char = kode[idx];
+                  const isActive =
+                    kodeFocused &&
+                    (idx === kode.length ||
+                      (kode.length === KODE_PRESENSI_PANJANG && idx === KODE_PRESENSI_PANJANG - 1));
+                  return (
+                    <View
+                      key={idx}
+                      style={[styles.kodeSlot, isActive && styles.kodeSlotActive]}
+                    >
+                      <Text style={char ? styles.kodeChar : styles.kodeDot}>
+                        {char ?? '•'}
+                      </Text>
+                    </View>
+                  );
+                })}
+                <TextInput
+                  ref={kodeInputRef}
+                  style={styles.kodeHiddenInput}
+                  value={kode}
+                  onChangeText={(t) => setKode(normalisasiKode(t))}
+                  onFocus={() => setKodeFocused(true)}
+                  onBlur={() => setKodeFocused(false)}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  spellCheck={false}
+                  caretHidden
+                  maxLength={KODE_PRESENSI_PANJANG}
+                  editable={!isSubmitting}
+                  returnKeyType="done"
+                  onSubmitEditing={handleCheckIn}
+                  accessibilityLabel="Kode presensi dari asisten"
+                />
+              </Pressable>
+              <PrimaryButton
+                label="Scan QR"
+                icon="qr-code-outline"
+                variant="secondary"
+                onPress={handleScanQR}
+                disabled={isSubmitting}
+                style={styles.tombolScan}
               />
             </View>
           ) : null}
 
-          {isDibuka && !attended && izinMenunggu ? (
+          {tampilFormPresensi && izinMenunggu ? (
             <Text style={styles.izinNote}>
               Kamu punya pengajuan izin yang masih menunggu. Jika kamu presensi, pengajuan izin itu akan
               dibatalkan otomatis.
@@ -345,6 +633,13 @@ export default function CheckInScreen({ route }: Props) {
         sessionName={session.praktikum}
         waktuHadir={successTime}
         onClose={() => setShowSuccess(false)}
+      />
+
+      <QrScannerPresensi
+        visible={tampilScanner}
+        onScan={handleScanResult}
+        onClose={pindahKeManual}
+        onManual={pindahKeManual}
       />
     </View>
   );
@@ -396,20 +691,64 @@ const styles = StyleSheet.create({
     color: colors.text,
     textAlign: "right",
   },
-  kodeSection: { gap: 8, paddingTop: 4 },
-  kodeLabel: { ...text.bodyStrong },
-  kodeInput: {
-    minHeight: 56,
+  lokasiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: radius.input,
+    backgroundColor: colors.surface,
+    marginBottom: 8,
+  },
+  lokasiTe: {
+    ...text.body,
+    color: colors.text,
+    fontFamily: font.semibold,
+  },
+  lokasiTeks: { flex: 1 },
+  perbarui: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  perbaruiDitekan: { opacity: 0.6 },
+  perbaruiTeks: { fontSize: 12, fontFamily: font.semibold, color: colors.primary },
+  // Label di atas; 5 kotak kode presensi tetap di bawahnya, diikuti tombol Scan QR.
+  kodeSection: { gap: 10, paddingTop: 4 },
+  kodeLabel: { ...text.bodyStrong },
+  kodeRow: {
+    position: 'relative',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  kodeSlot: {
+    flex: 1,
+    height: 54,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.input,
     backgroundColor: colors.surface,
-    color: colors.text,
-    fontSize: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  kodeSlotActive: {
+    borderColor: colors.primary,
+    borderWidth: 1.5,
+  },
+  kodeChar: {
+    fontSize: 22,
     fontFamily: font.extraBold,
-    letterSpacing: 8,
-    textAlign: "center",
+    color: colors.text,
+  },
+  kodeDot: {
+    fontSize: 22,
+    fontFamily: font.extraBold,
+    color: colors.placeholder,
+  },
+  kodeHiddenInput: {
+    ...StyleSheet.absoluteFill,
+    opacity: 0.01,
+  },
+  tombolScan: {
+    alignSelf: 'stretch',
+    minHeight: 46,
   },
   izinNote: {
     ...text.caption,

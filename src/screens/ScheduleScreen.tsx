@@ -6,9 +6,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import EmptyState from '../components/EmptyState';
+import KelompokHeader from '../components/KelompokHeader';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import ScreenHeader from '../components/ScreenHeader';
@@ -18,6 +19,7 @@ import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { labelKelas, pesanFirestore, subscribeClassesForUser } from '../services/classService';
 import { subscribeSessions, urutkanSesi } from '../services/sessionService';
+import { kelompokkanSesi } from '../utils/kelompokSesi';
 
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -49,7 +51,7 @@ function HeaderButton({
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <Ionicons name={icon} size={16} color={primary ? colors.white : colors.primary} />
+      <Ionicons name={icon} size={16} color={primary ? colors.onPrimary : colors.text} />
       <Text style={[styles.headerButtonText, primary && styles.headerButtonTextPrimary]} numberOfLines={1}>
         {label}
       </Text>
@@ -63,6 +65,12 @@ export default function ScheduleScreen() {
   const [kelasNama, setKelasNama] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  // Detak per menit: kelompok "Hari ini" / "Sudah ditutup" ikut berubah sendiri (mis. lewat tengah malam WIB).
+  const [, setDetak] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setDetak((n) => n + 1), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!profile) return;
@@ -118,15 +126,21 @@ export default function ScheduleScreen() {
 
   const isAsisten = profile.role === 'asisten';
   const belumPunyaKelas = !isAsisten && (profile.kelasIds ?? []).length === 0;
+  const kelompok = kelompokkanSesi(sessions);
 
   return (
     <View style={styles.screen}>
       <ScreenHeader title="Jadwal" />
-      <FlatList
+      <SectionList
         style={styles.list}
         contentContainerStyle={styles.content}
-        data={sessions}
+        sections={kelompok}
         keyExtractor={(item) => item.id}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (
+          <KelompokHeader judul={section.judul} keterangan={section.keterangan} jumlah={section.data.length} />
+        )}
+        SectionSeparatorComponent={() => null}
         renderItem={({ item }) => (
           <SessionCard
             session={item}
@@ -138,7 +152,7 @@ export default function ScheduleScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <View style={styles.roleChip}>
-              <Ionicons name="person-circle-outline" size={15} color={colors.primary} />
+              <Ionicons name="person-circle-outline" size={15} color={colors.text} />
               <Text style={styles.roleText} numberOfLines={1}>
                 {profile.nama} ({isAsisten ? 'Asisten' : 'Praktikan'})
               </Text>
@@ -146,7 +160,7 @@ export default function ScheduleScreen() {
             <Text style={styles.title}>{isAsisten ? 'Sesi yang Kamu Ampu' : 'Jadwal Praktikum'}</Text>
             <Text style={styles.subtitle}>
               {sessions.length > 0
-                ? `${sessions.length} sesi, diperbarui otomatis. Tekan kartu untuk melihat detail.`
+                ? `${sessions.length} sesi, dikelompokkan menurut status. Tekan kartu untuk melihat detail.`
                 : 'Belum ada sesi.'}
             </Text>
             {isAsisten ? (
@@ -217,7 +231,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.tint,
     marginBottom: 4,
   },
-  roleText: { ...text.caption, color: colors.primary, fontFamily: font.semibold },
+  roleText: { ...text.caption, color: colors.secondaryText, fontFamily: font.semibold },
   title: { fontSize: 20, fontFamily: font.extraBold, color: colors.text },
   subtitle: { ...text.body, fontFamily: font.medium },
   headerActions: { gap: 8, marginTop: 10 },
@@ -237,8 +251,8 @@ const styles = StyleSheet.create({
   headerButtonFull: { width: '100%' },
   headerButtonGrow: { flexGrow: 1 },
   headerButtonPrimary: { borderColor: colors.primary, backgroundColor: colors.primary },
-  headerButtonText: { fontSize: 12, fontFamily: font.bold, color: colors.primary },
-  headerButtonTextPrimary: { color: colors.white },
+  headerButtonText: { fontSize: 12, fontFamily: font.bold, color: colors.secondaryText },
+  headerButtonTextPrimary: { color: colors.onPrimary },
   pressed: { opacity: 0.8 },
   separator: { height: 12 },
 });

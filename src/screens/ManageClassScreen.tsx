@@ -12,10 +12,12 @@ import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
 
 import EmptyState from '../components/EmptyState';
@@ -63,7 +65,7 @@ function ActionButton({
   tone?: 'default' | 'danger' | 'primary';
   disabled?: boolean;
 }) {
-  const color = tone === 'primary' ? colors.primary : colors.text;
+  const color = tone === 'primary' ? colors.primaryText : colors.text;
   return (
     <Pressable
       style={({ pressed }) => [
@@ -84,9 +86,28 @@ function ActionButton({
   );
 }
 
+// Daftar panjang (peserta & hasil cari) hanya menampilkan 5 baris; sisanya digulir di dalam kotaknya.
+const MAKS_BARIS_TAMPIL = 5;
+
+// Mengukur tinggi baris pertama lalu mengembalikan batas tinggi untuk 5 baris.
+function useBatasLimaBaris(jarakAntarBaris = 0) {
+  const [tinggiBaris, setTinggiBaris] = useState<number | null>(null);
+  const ukurBaris = (e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 0 && h !== tinggiBaris) setTinggiBaris(h);
+  };
+  const maxHeight =
+    tinggiBaris === null
+      ? undefined
+      : tinggiBaris * MAKS_BARIS_TAMPIL + jarakAntarBaris * (MAKS_BARIS_TAMPIL - 1);
+  return { maxHeight, ukurBaris };
+}
+
 // Daftar peserta satu kelas + pencarian praktikan (awalan NIM atau nama) untuk ditambahkan.
 function PesertaPanel({ cls }: { cls: ClassDoc }) {
   const [peserta, setPeserta] = useState<Profile[] | null>(null);
+  const batasHasil = useBatasLimaBaris(2);
+  const batasPeserta = useBatasLimaBaris();
   const [error, setError] = useState<string | null>(null);
   const [cari, setCari] = useState('');
   const [hasilCari, setHasilCari] = useState<{ teks: string; list: Profile[] } | null>(null);
@@ -228,7 +249,7 @@ function PesertaPanel({ cls }: { cls: ClassDoc }) {
         jadi bisa langsung menambah yang lain.
       </Text>
 
-      {mencari ? <ActivityIndicator style={styles.panelLoading} color={colors.primary} /> : null}
+      {mencari ? <ActivityIndicator style={styles.panelLoading} color={colors.primaryText} /> : null}
       {!mencari && hasil ? (
         hasil.length === 0 ? (
           <Text style={styles.emptyText}>
@@ -248,23 +269,32 @@ function PesertaPanel({ cls }: { cls: ClassDoc }) {
                 style={styles.tambahSemua}
               />
             ) : null}
-            {hasil.map((p) => (
-              <View key={p.id} style={styles.hasilRow}>
-                <View style={styles.flex}>
-                  <Text style={styles.pesertaNama}>{p.nama}</Text>
-                  <Text style={styles.pesertaNim}>NIM {p.nim ?? '-'}</Text>
+            <ScrollView
+              style={{ maxHeight: batasHasil.maxHeight }}
+              contentContainerStyle={styles.daftarGulir}
+              nestedScrollEnabled
+              persistentScrollbar
+              keyboardShouldPersistTaps="handled"
+            >
+              {hasil.map((p, i) => (
+                <View key={p.id} style={styles.hasilRow} onLayout={i === 0 ? batasHasil.ukurBaris : undefined}>
+                  <View style={styles.flex}>
+                    <Text style={styles.pesertaNama}>{p.nama}</Text>
+                    <Text style={styles.pesertaNim}>NIM {p.nim ?? '-'}</Text>
+                  </View>
+                  <PrimaryButton
+                    label="Tambah"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => tambah(p)}
+                    disabled={!!savingId}
+                    loading={savingId === p.id}
+                    accessibilityLabel={`Tambah ${p.nama}`}
+                    style={styles.addButton}
+                  />
                 </View>
-                <PrimaryButton
-                  label="Tambah"
-                  size="sm"
-                  onPress={() => tambah(p)}
-                  disabled={!!savingId}
-                  loading={savingId === p.id}
-                  accessibilityLabel={`Tambah ${p.nama}`}
-                  style={styles.addButton}
-                />
-              </View>
-            ))}
+              ))}
+            </ScrollView>
           </View>
         )
       ) : null}
@@ -277,29 +307,35 @@ function PesertaPanel({ cls }: { cls: ClassDoc }) {
       {error ? (
         <Text style={[styles.info, { color: colors.danger }]}>{error}</Text>
       ) : peserta === null ? (
-        <ActivityIndicator style={styles.panelLoading} color={colors.primary} />
+        <ActivityIndicator style={styles.panelLoading} color={colors.primaryText} />
       ) : peserta.length === 0 ? (
         <Text style={styles.emptyText}>Belum ada peserta. Cari praktikan di atas untuk menambahkannya.</Text>
       ) : (
-        peserta.map((p) => (
-          <View key={p.id} style={styles.pesertaRow}>
-            <View style={styles.pesertaAvatar}>
-              <Text style={styles.pesertaInitial}>{p.nama?.trim().charAt(0).toUpperCase() || '?'}</Text>
+        <ScrollView
+          style={{ maxHeight: batasPeserta.maxHeight }}
+          nestedScrollEnabled
+          persistentScrollbar
+        >
+          {peserta.map((p, i) => (
+            <View key={p.id} style={styles.pesertaRow} onLayout={i === 0 ? batasPeserta.ukurBaris : undefined}>
+              <View style={styles.pesertaAvatar}>
+                <Text style={styles.pesertaInitial}>{p.nama?.trim().charAt(0).toUpperCase() || '?'}</Text>
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.pesertaNama}>{p.nama}</Text>
+                <Text style={styles.pesertaNim}>NIM {p.nim ?? '-'}</Text>
+              </View>
+              <Pressable
+                onPress={() => keluarkan(p)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Keluarkan ${p.nama}`}
+              >
+                <Ionicons name="person-remove-outline" size={18} color={colors.text} />
+              </Pressable>
             </View>
-            <View style={styles.flex}>
-              <Text style={styles.pesertaNama}>{p.nama}</Text>
-              <Text style={styles.pesertaNim}>NIM {p.nim ?? '-'}</Text>
-            </View>
-            <Pressable
-              onPress={() => keluarkan(p)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={`Keluarkan ${p.nama}`}
-            >
-              <Ionicons name="person-remove-outline" size={18} color={colors.primary} />
-            </Pressable>
-          </View>
-        ))
+          ))}
+        </ScrollView>
       )}
     </View>
   );
@@ -633,6 +669,7 @@ const styles = StyleSheet.create({
   hintText: { ...text.caption },
   hasilList: { gap: 2, borderRadius: radius.input, backgroundColor: colors.surface, padding: 10 },
   tambahSemua: { alignSelf: 'flex-start', marginBottom: 4 },
+  daftarGulir: { gap: 2 },
   hasilRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   saranRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   saran: {
@@ -642,7 +679,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: colors.tint,
   },
-  saranText: { fontSize: 12, fontFamily: font.semibold, color: colors.primary },
+  saranText: { fontSize: 12, fontFamily: font.semibold, color: colors.secondaryText },
   info: { fontSize: 12, lineHeight: 18, fontFamily: font.medium },
   emptyText: { ...text.caption, paddingVertical: 6 },
   pesertaRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 8 },
@@ -654,7 +691,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.tint,
   },
-  pesertaInitial: { fontSize: 13, fontFamily: font.extraBold, color: colors.primary },
+  pesertaInitial: { fontSize: 13, fontFamily: font.extraBold, color: colors.secondaryText },
   pesertaNama: { fontSize: 14, fontFamily: font.semibold, color: colors.text },
   pesertaNim: { ...text.caption },
   label: { ...text.bodyStrong, color: colors.textSecondary, marginTop: 8 },
@@ -669,7 +706,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     backgroundColor: colors.card,
   },
-  backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(20, 35, 74, 0.48)' },
+  backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: colors.overlay },
   modal: { backgroundColor: colors.card, borderRadius: 24, padding: 20, gap: 6 },
   modalTitle: { fontSize: 18, fontFamily: font.extraBold, color: colors.text, marginBottom: 4 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 14 },

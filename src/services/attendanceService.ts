@@ -31,6 +31,7 @@ import type { StatusIzin } from "../lib/constants";
 import { db } from "../lib/firebase";
 import type { Session } from "../lib/types";
 import { buatKodePresensi, kodePresensiValid, normalisasiKode } from "../utils/kodePresensi";
+import { waktuWib } from "./jadwalService";
 import { getErrorCode, isTimeoutError, withTimeout } from "./serviceUtils";
 
 export type CheckInUser = {
@@ -47,6 +48,16 @@ export type CheckInResult =
 
 const CHECKIN_TIMEOUT_MS = 12000;
 
+/** Jam selesai sesi (WIB) sudah terlewati. Kode presensi kedaluwarsa pada saat yang sama (expiresAt). */
+export function jamSesiSudahLewat(
+  sesi: Partial<Pick<Session, "tanggal" | "waktuSelesai">> | null | undefined,
+  sekarang: number = Date.now()
+): boolean {
+  if (!sesi?.tanggal || !sesi?.waktuSelesai) return false;
+  const akhir = waktuWib(sesi.tanggal, sesi.waktuSelesai);
+  return !Number.isNaN(akhir) && sekarang >= akhir;
+}
+
 /** ID dokumen presensi. Harus sama dengan pola di firestore.rules. */
 export function attendanceDocId(sessionId: string, uid: string): string {
   return `${sessionId}_${uid}`;
@@ -56,11 +67,14 @@ export function attendanceDocId(sessionId: string, uid: string): string {
  * Praktikan presensi sendiri. `kodeInput` = kode unik 5 karakter yang ditampilkan asisten.
  * Kode dikirim di dokumen presensi dan dicocokkan oleh firestore.rules dengan sessionCodes/{sessionId}
  * (praktikan tidak bisa membaca dokumen itu), jadi kode yang salah ditolak server.
+ * Lokasi (opsional) disimpan untuk validasi radius lab.
  */
 export async function checkIn(
   sessionId: string,
   user: CheckInUser,
-  kodeInput: string
+  kodeInput: string,
+  lokasi?: { lat: number; lng: number; akurasiMeter: number },
+  jarakMeter?: number
 ): Promise<CheckInResult> {
   const uid = user?.uid || user?.id;
   const nama = (user?.nama || user?.name || "").trim();
@@ -91,6 +105,9 @@ export async function checkIn(
         if (sessionData?.status !== STATUS_SESI.DIBUKA) {
           throw new Error("SESI_NOT_OPEN");
         }
+        if (jamSesiSudahLewat(sessionData)) {
+          throw new Error("SESI_WAKTU_HABIS");
+        }
 
         const attSnap = await transaction.get(attendanceRef);
         if (attSnap.exists()) {
@@ -110,7 +127,7 @@ export async function checkIn(
           transaction.delete(leaveRef);
         }
 
-        transaction.set(attendanceRef, {
+        const dataPresensi: any = {
           sessionId,
           kelasId: sessionData?.kelasId ?? "",
           userId: uid,
@@ -118,7 +135,16 @@ export async function checkIn(
           nim,
           waktuHadir: serverTimestamp(),
           kode,
-        });
+        };
+        if (lokasi) {
+          dataPresensi.lokasi = { lat: lokasi.lat, lng: lokasi.lng };
+          dataPresensi.akurasiMeter = lokasi.akurasiMeter;
+        }
+        if (typeof jarakMeter === 'number') {
+          dataPresensi.jarakMeter = jarakMeter;
+        }
+
+        transaction.set(attendanceRef, dataPresensi);
       }),
       CHECKIN_TIMEOUT_MS
     );
@@ -131,6 +157,12 @@ export async function checkIn(
     }
     if (msg.includes("SESI_NOT_OPEN")) {
       return { ok: false, message: "Sesi praktikum belum dibuka atau sudah ditutup." };
+    }
+    if (msg.includes("SESI_WAKTU_HABIS")) {
+      return {
+        ok: false,
+        message: "Jam sesi sudah berakhir, jadi kode presensi tidak berlaku lagi. Hubungi asisten jika kamu perlu dicatat hadir.",
+      };
     }
     if (msg.includes("IZIN_DITERIMA")) {
       return {
@@ -169,9 +201,22 @@ export async function checkIn(
 // Hanya asisten pengampu kelas (pembuat maupun partner) yang dapat membacanya; praktikan hanya bisa mengirim tebakan lewat
 // dokumen presensi dan rules yang membandingkannya.
 
-/** Isi dokumen sessionCodes untuk sesi ini (dipakai openSession dan pastikanKodePresensi). */
-export function dataKodePresensi(sessionId: string, asistenId: string) {
-  return { sessionId, asistenId, kode: buatKodePresensi(), createdAt: serverTimestamp() };
+/** Isi dokumen sessionCodes untuk sesi ini (dipakai openSession dan pastikanKodePresensi).
+ * Skema (SRS-26): { sessionId, dibuatOleh, kode, expiresAt, createdAt }.
+ * expiresAt = akhir jam sesi (WIB). Rules presensi menolak kode yang sudah lewat expiresAt,
+ * jadi QR tidak bisa dipakai lagi setelah jam praktikum selesai.
+ */
+export function dataKodePresensi(
+  session: Pick<Session, "id" | "tanggal" | "waktuSelesai">,
+  asistenId: string
+) {
+  return {
+    sessionId: session.id,
+    dibuatOleh: asistenId,
+    kode: buatKodePresensi(),
+    expiresAt: new Date(waktuWib(session.tanggal, session.waktuSelesai)),
+    createdAt: serverTimestamp(),
+  };
 }
 
 /** Real-time kode presensi sebuah sesi. `null` = belum ada. Hanya untuk asisten pengampu. */
@@ -199,7 +244,7 @@ export async function pastikanKodePresensi(session: Session, asistenId: string):
   if (!session?.id || !asistenId || session.status !== STATUS_SESI.DIBUKA) return;
   try {
     await withTimeout(
-      setDoc(doc(db, "sessionCodes", session.id), dataKodePresensi(session.id, asistenId)),
+      setDoc(doc(db, "sessionCodes", session.id), dataKodePresensi(session, asistenId)),
       CHECKIN_TIMEOUT_MS
     );
   } catch {
@@ -213,6 +258,9 @@ export type ManualCheckInTarget = { id: string; nama: string; nim?: string };
 /**
  * Asisten pengampu mencatat presensi seorang praktikan (mis. HP praktikan bermasalah).
  * - Hanya saat sesi Dibuka dan hanya untuk peserta kelas sesi tersebut (ditegakkan firestore.rules).
+ * - Seperti presensi mandiri: izin `diterima` menolak presensi, izin `menunggu` dibatalkan di transaksi
+ *   yang sama. Karena rules tidak mengizinkan asisten menghapus izin, izin menunggu ditandai `ditolak`
+ *   (dengan catatan otomatis). Penolakan izin `diterima` hanya dicek di klien.
  * - ID dokumen sama dengan presensi biasa, jadi satu praktikan tetap hanya satu presensi per sesi:
  *   mencatat praktikan yang sudah hadir ditolak server (dokumen ada = update = ditolak).
  * - Waktu hadir = waktu server saat dicatat.
@@ -231,21 +279,50 @@ export async function checkInManual(
   }
 
   try {
+    const attendanceRef = doc(db, "attendances", attendanceDocId(session.id, praktikan.id));
+    // ID izin sama dengan ID presensi ({sessionId}_{uid}).
+    const leaveRef = doc(db, "leaveRequests", attendanceDocId(session.id, praktikan.id));
+
     await withTimeout(
-      setDoc(doc(db, "attendances", attendanceDocId(session.id, praktikan.id)), {
-        sessionId: session.id,
-        kelasId: session.kelasId,
-        userId: praktikan.id,
-        nama: praktikan.nama,
-        nim: praktikan.nim ?? "",
-        waktuHadir: serverTimestamp(),
-        manual: true,
-        dicatatOleh: asistenId,
+      runTransaction(db, async (transaction: any) => {
+        // Semua baca dulu, baru tulis (syarat transaksi Firestore).
+        const leaveSnap = await transaction.get(leaveRef);
+        const izinStatus = leaveSnap.exists()
+          ? (leaveSnap.data() as { status?: string } | undefined)?.status
+          : undefined;
+        if (izinStatus === STATUS_IZIN.DITERIMA) {
+          throw new Error("IZIN_DITERIMA");
+        }
+        if (izinStatus === STATUS_IZIN.MENUNGGU) {
+          // Asisten tidak boleh menghapus izin (rules), tapi boleh memutuskannya: pengajuan yang belum
+          // diputuskan ditandai ditolak supaya tidak ada hadir + izin menunggu sekaligus.
+          transaction.update(leaveRef, {
+            status: STATUS_IZIN.DITOLAK,
+            catatanAsisten: "Dibatalkan otomatis karena asisten mencatat kamu hadir pada sesi ini.",
+          });
+        }
+
+        transaction.set(attendanceRef, {
+          sessionId: session.id,
+          kelasId: session.kelasId,
+          userId: praktikan.id,
+          nama: praktikan.nama,
+          nim: praktikan.nim ?? "",
+          waktuHadir: serverTimestamp(),
+          manual: true,
+          dicatatOleh: asistenId,
+        });
       }),
       CHECKIN_TIMEOUT_MS
     );
     return { ok: true };
   } catch (error: any) {
+    if ((error?.message || "").includes("IZIN_DITERIMA")) {
+      return {
+        ok: false,
+        message: "Izin praktikan ini sudah diterima. Kembalikan izinnya ke awal dulu jika ingin mencatatnya hadir.",
+      };
+    }
     const code = getErrorCode(error);
     if (isTimeoutError(error) || code === "firestore/unavailable" || code === "firestore/deadline-exceeded") {
       return {
