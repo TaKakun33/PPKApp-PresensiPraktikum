@@ -18,8 +18,9 @@ import { formatTanggalJam } from '../utils/format';
 
 type IoniconsName = ComponentProps<typeof Ionicons>['name'];
 
-function ikonUntukLayar(layar?: NotifData['layar']): IoniconsName {
-  switch (layar) {
+function ikonUntukNotif(data: NotifData): IoniconsName {
+  if (data.pengingat) return 'alarm-outline';
+  switch (data.layar) {
     case 'detail-sesi':
       return 'lock-open-outline';
     case 'jadwal':
@@ -87,7 +88,7 @@ export default function NotificationsScreen() {
           <EmptyState
             icon="notifications-off-outline"
             title="Belum ada notifikasi"
-            message="Notifikasi pembukaan sesi, perubahan jadwal, dan status izin akan muncul di sini."
+            message="Notifikasi jadwal sesi, pengingat praktikum, pembukaan sesi, dan status izin akan muncul di sini."
           />
         }
         renderItem={({ item }: { item: NotifItem }) => {
@@ -107,7 +108,7 @@ export default function NotificationsScreen() {
             >
               <View style={[styles.iconWrap, unread && styles.iconWrapUnread]}>
                 <Ionicons
-                  name={ikonUntukLayar(item.data.layar)}
+                  name={ikonUntukNotif(item.data)}
                   size={20}
                   color={colors.primary}
                 />
