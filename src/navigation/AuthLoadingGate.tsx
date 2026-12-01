@@ -9,9 +9,10 @@ import { colors } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 
 export default function AuthLoadingGate({ message = 'Memeriksa sesi login...' }: { message?: string }) {
-  const { profileError, retryProfile, signOut } = useAuth();
+  const { state, profileError, retryProfile, signOut } = useAuth();
 
-  if (!profileError) return <LoadingState message={message} />;
+  const authenticatedAslab = state.status === 'authenticated' && state.profile.role === 'aslab';
+  if (!profileError && !authenticatedAslab) return <LoadingState message={message} />;
 
   const handleSignOut = async () => {
     try {
@@ -23,7 +24,7 @@ export default function AuthLoadingGate({ message = 'Memeriksa sesi login...' }:
 
   return (
     <View style={{ flex: 1 }}>
-      <ErrorState message={profileError} onRetry={retryProfile} />
+      <ErrorState message={profileError ?? message} onRetry={profileError ? retryProfile : undefined} />
       <View style={{ paddingHorizontal: 24, paddingBottom: 32 }}>
         <Button title="Keluar dari akun" color={colors.danger} onPress={handleSignOut} />
       </View>
