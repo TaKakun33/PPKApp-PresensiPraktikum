@@ -1,14 +1,12 @@
 // Route: Menu distribusi (SRS-40 & SRS-41). Isi layar: screens/LabDistributionScreen.tsx (Programmer 2).
-// SEMENTARA dijaga role "asisten" karena role "aslab" (SRS-37) belum ada; PM menggantinya menjadi
-// role="aslab". Service distribusi tetap menolak asisten di build rilis (hanya __DEV__ untuk uji),
-// sesuai story Sprint 4: Asprak tidak berwenang mengelola distribusi.
+// Dijaga GuardDistribusi: hanya Aslab (story Sprint 4); asisten hanya di mode development untuk uji.
 import LabDistributionScreen from '../../screens/LabDistributionScreen';
-import RoleGuard from '../../navigation/RoleGuard';
+import GuardDistribusi from '../../components/distribusi/GuardDistribusi';
 
 export default function Route() {
   return (
-    <RoleGuard role="asisten">
+    <GuardDistribusi>
       <LabDistributionScreen />
-    </RoleGuard>
+    </GuardDistribusi>
   );
 }
