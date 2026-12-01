@@ -1,5 +1,5 @@
-// SRS-40 — Layar bulk account import praktikan (Programmer 2, branch feat/aslab-distribution).
-// Alur: pilih mata kuliah → unduh template / pilih file Excel → tinjau setiap baris (ubah, terima,
+// SRS-40 — Layar bulk / single insert akun praktikan (Programmer 2, branch feat/aslab-distribution).
+// Alur: pilih mata kuliah → unduh template / pilih file Excel ATAU tambah satu per satu → tinjau setiap baris (ubah, terima,
 // tolak) → konfirmasi → akun dibuat langsung di Firebase (tanpa server) → hasil per baris.
 // Password hanya disimpan di memori layar ini, tidak pernah ditampilkan utuh di daftar maupun di log.
 import { Stack } from 'expo-router';
@@ -52,6 +52,11 @@ import {
 
 type Filter = 'semua' | 'valid' | 'invalid' | 'tolak';
 
+/** "baris 12" untuk data dari Excel, "input manual" untuk data dari form tambah satu. */
+function labelBaris(b: BarisImport): string {
+  return b.nomorBaris > 0 ? `baris ${b.nomorBaris}` : 'input manual';
+}
+
 function statusBaris(b: BarisImport): 'valid' | 'invalid' | 'tolak' {
   if (b.keputusan === 'tolak') return 'tolak';
   return b.masalah.length ? 'invalid' : 'valid';
@@ -65,7 +70,7 @@ export default function ImportPraktikanScreen() {
   const [baris, setBaris] = useState<BarisImport[] | null>(null);
   const [memuatFile, setMemuatFile] = useState(false);
   const [filter, setFilter] = useState<Filter>('semua');
-  const [diubah, setDiubah] = useState<BarisImport | null>(null);
+  const [diubah, setDiubah] = useState<BarisImport | 'baru' | null>(null);
   const [konfirmasi, setKonfirmasi] = useState(false);
   const [mengirim, setMengirim] = useState(false);
   const [progres, setProgres] = useState<{ selesai: number; total: number } | null>(null);
@@ -140,8 +145,21 @@ export default function ImportPraktikanScreen() {
     if (baris) perbaruiBaris(baris.map((b) => (statusBaris(b) === 'invalid' ? { ...b, keputusan: 'tolak' } : b)));
   };
 
-  const simpanUbahan = (id: string, data: DataBaris) => {
-    if (baris) perbaruiBaris(baris.map((b) => (b.id === id ? { ...b, data } : b)));
+  // Single insert: mulai daftar kosong lalu langsung buka form tambah.
+  const mulaiManual = () => {
+    setNamaFile('Input manual');
+    setFilter('semua');
+    perbaruiBaris([]);
+    setDiubah('baru');
+  };
+
+  const simpanUbahan = (data: DataBaris) => {
+    if (!baris) return;
+    if (diubah === 'baru') {
+      perbaruiBaris([...baris, { id: `m${Date.now()}`, nomorBaris: 0, data, keputusan: 'terima', masalah: [] }]);
+    } else if (diubah) {
+      perbaruiBaris(baris.map((b) => (b.id === diubah.id ? { ...b, data } : b)));
+    }
     setDiubah(null);
   };
 
@@ -192,9 +210,10 @@ export default function ImportPraktikanScreen() {
         </Kartu>
 
         <Kartu>
-          <Text style={gaya.judul}>2. File Excel</Text>
+          <Text style={gaya.judul}>2. Data praktikan</Text>
           <Text style={gaya.caption}>
-            Kolom wajib: nama, nim, email, password, kelas. Satu file maksimal 500 baris dan 2 MB.
+            Bulk: file Excel dengan kolom nama, nim, email, password, kelas (maks. 500 baris, 2 MB). Single: isi
+            data satu praktikan lewat form.
           </Text>
           <PrimaryButton label="Unduh Template" icon="download-outline" variant="secondary" onPress={unduhTemplate} />
           <PrimaryButton
@@ -203,6 +222,13 @@ export default function ImportPraktikanScreen() {
             onPress={pilihFile}
             loading={memuatFile}
             disabled={!praktikum || memuatFile}
+          />
+          <PrimaryButton
+            label="Tambah Satu Praktikan"
+            icon="person-add-outline"
+            variant="secondary"
+            onPress={mulaiManual}
+            disabled={!praktikum}
           />
           {!praktikum ? <Text style={gaya.caption}>Pilih mata kuliah terlebih dahulu.</Text> : null}
         </Kartu>
@@ -290,7 +316,8 @@ export default function ImportPraktikanScreen() {
                 {adaInvalid ? (
                   <PrimaryButton label="Tolak semua invalid" size="sm" variant="secondary" onPress={tolakSemuaInvalid} />
                 ) : null}
-                <PrimaryButton label="Ganti file" size="sm" variant="secondary" onPress={ulangDariAwal} />
+                <PrimaryButton label="Tambah satu" size="sm" variant="secondary" onPress={() => setDiubah('baru')} />
+                <PrimaryButton label="Mulai ulang" size="sm" variant="secondary" onPress={ulangDariAwal} />
               </View>
             </Kartu>
             <View style={gaya.chipRow}>
@@ -310,7 +337,11 @@ export default function ImportPraktikanScreen() {
             ) : null}
           </View>
         }
-        ListEmptyComponent={<Text style={gaya.caption}>Tidak ada baris pada filter ini.</Text>}
+        ListEmptyComponent={
+          <Text style={gaya.caption}>
+            {baris.length === 0 ? 'Belum ada praktikan. Tekan “Tambah satu”.' : 'Tidak ada baris pada filter ini.'}
+          </Text>
+        }
         renderItem={({ item }) => (
           <BarisReview baris={item} onUbah={() => setDiubah(item)} onKeputusan={(k) => setKeputusan(item.id, k)} />
         )}
@@ -352,7 +383,12 @@ export default function ImportPraktikanScreen() {
       />
 
       {diubah ? (
-        <ModalUbah baris={diubah} onBatal={() => setDiubah(null)} onSimpan={(d) => simpanUbahan(diubah.id, d)} />
+        <ModalUbah
+          awal={diubah === 'baru' ? { nama: '', nim: '', email: '', password: '', kelas: '' } : diubah.data}
+          judul={diubah === 'baru' ? 'Tambah praktikan' : `Ubah ${labelBaris(diubah)}`}
+          onBatal={() => setDiubah(null)}
+          onSimpan={simpanUbahan}
+        />
       ) : null}
     </View>
   );
@@ -373,7 +409,7 @@ function BarisReview({
     <View style={[gaya.baris, s === 'tolak' && gaya.barisDitolak]}>
       <View style={gaya.flex}>
         <Text style={gaya.nama} numberOfLines={1}>
-          {baris.nomorBaris}. {d.nama || '(tanpa nama)'}
+          {baris.nomorBaris > 0 ? `${baris.nomorBaris}.` : 'Manual ·'} {d.nama || '(tanpa nama)'}
         </Text>
         <Text style={gaya.caption} numberOfLines={1}>
           NIM {d.nim || '-'} · Kelas {d.kelas || '-'}
@@ -383,12 +419,12 @@ function BarisReview({
         </Text>
         {s === 'invalid' ? <Text style={gaya.teksError}>{baris.masalah.join(' · ')}</Text> : null}
         <View style={gaya.aksiRow}>
-          <AksiKecil icon="create-outline" label="Ubah" onPress={onUbah} a11y={`Ubah baris ${baris.nomorBaris}`} />
+          <AksiKecil icon="create-outline" label="Ubah" onPress={onUbah} a11y={`Ubah ${labelBaris(baris)}`} />
           <AksiKecil
             icon={s === 'tolak' ? 'checkmark-circle-outline' : 'close-circle-outline'}
             label={s === 'tolak' ? 'Terima' : 'Tolak'}
             onPress={() => onKeputusan(s === 'tolak' ? 'terima' : 'tolak')}
-            a11y={`${s === 'tolak' ? 'Terima' : 'Tolak'} baris ${baris.nomorBaris}`}
+            a11y={`${s === 'tolak' ? 'Terima' : 'Tolak'} ${labelBaris(baris)}`}
           />
         </View>
       </View>
@@ -400,15 +436,17 @@ function BarisReview({
 }
 
 function ModalUbah({
-  baris,
+  awal,
+  judul,
   onBatal,
   onSimpan,
 }: {
-  baris: BarisImport;
+  awal: DataBaris;
+  judul: string;
   onBatal: () => void;
   onSimpan: (d: DataBaris) => void;
 }) {
-  const [d, setD] = useState<DataBaris>(baris.data);
+  const [d, setD] = useState<DataBaris>(awal);
   const [lihatPassword, setLihatPassword] = useState(false);
   const ubah = (k: keyof DataBaris, v: string) => setD((p) => ({ ...p, [k]: v }));
 
@@ -416,7 +454,7 @@ function ModalUbah({
     <Modal visible transparent animationType="fade" onRequestClose={onBatal} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={gaya.modalLatar}>
         <View style={gaya.modalKartu}>
-          <Text style={gaya.judul}>Ubah baris {baris.nomorBaris}</Text>
+          <Text style={gaya.judul}>{judul}</Text>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={gaya.modalIsi}>
             <Isian label="Nama" value={d.nama} onChange={(v) => ubah('nama', v)} />
             <Isian label="NIM" value={d.nim} onChange={(v) => ubah('nim', v.trim())} keyboardType="number-pad" />
