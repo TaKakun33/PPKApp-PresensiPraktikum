@@ -17,9 +17,12 @@
 // 3. Pindah anggota (SRS-41): praktikan lewat removePeserta + addPeserta (rollback ke kelas asal bila
 //    gagal); Asprak lewat satu batch asistenIds asal & tujuan. Sesi & presensi tidak disentuh.
 //
-// IZIN RULES (koordinasi PM, SRS-37). Yang sudah jalan dengan rules sekarang: import & pindah
-// praktikan oleh asisten PENGAMPU kelas tujuan/asal. Yang butuh izin role `aslab` (super admin,
-// berwenang atas semua kelas) dari PM:
+// WEWENANG (story Sprint 4): distribusi HANYA untuk Aslab, "sesuai mata kuliah yang menjadi tanggung
+// jawabnya". Asprak tidak boleh mengelola distribusi. Selama role `aslab` (SRS-37, PM) belum ada, asisten
+// pengampu diizinkan HANYA di mode development (__DEV__) untuk pengujian; build rilis menolaknya.
+// Cakupan Aslab per mata kuliah menunggu model data dari PM; sementara Aslab boleh semua kelas.
+//
+// IZIN RULES yang dibutuhkan dari PM untuk role `aslab`:
 //    - classes/{id} update pesertaIds & asistenIds untuk kelas mana pun
 //    - classes/{id}/peserta/{uid} create/delete untuk kelas mana pun
 //    - users/{uid} update kelasIds praktikan; users list untuk mencari asisten berdasarkan email
@@ -87,9 +90,25 @@ async function akunSaya(): Promise<{ uid: string; role: string }> {
   return { uid, role: String(snap.data()?.role ?? '') };
 }
 
-/** Aslab = super admin (semua kelas). Asisten hanya kelas yang ia ampu. */
+const PESAN_BUKAN_ASLAB = 'Hanya Aslab yang dapat mengelola distribusi praktikum.';
+
+/** Mode development saja: asisten dipakai sebagai pengganti Aslab sampai SRS-37 selesai. */
+const ASISTEN_UJI = __DEV__;
+
+/** Akun yang sedang login, dan pastikan ia boleh membuka fitur distribusi sama sekali. */
+async function aslabSaya(): Promise<{ uid: string; role: string }> {
+  const saya = await akunSaya();
+  if (saya.role === 'aslab' || (ASISTEN_UJI && saya.role === 'asisten')) return saya;
+  throw new ImportError(PESAN_BUKAN_ASLAB);
+}
+
+/**
+ * Boleh mengelola kelas ini? Aslab: ya (TODO cakupan per mata kuliah setelah model data PM ada).
+ * Asisten (hanya __DEV__): kelas yang ia ampu, karena rules saat ini hanya mengizinkan pengampu.
+ */
 function bolehKelola(saya: { uid: string; role: string }, cls: ClassDoc): boolean {
-  return saya.role === 'aslab' || cls.asistenIds.includes(saya.uid);
+  if (saya.role === 'aslab') return true;
+  return ASISTEN_UJI && saya.role === 'asisten' && cls.asistenIds.includes(saya.uid);
 }
 
 // ── Instance Firebase kedua untuk membuat akun ────────────────────────────────
@@ -119,7 +138,7 @@ export async function importPraktikan(input: {
   onProgres?: OnProgres;
 }): Promise<HasilProses> {
   if (input.baris.length === 0) throw new ImportError('Tidak ada data yang siap dikirim.');
-  const saya = await akunSaya();
+  const saya = await aslabSaya();
   const kelasPerKode = new Map(
     (await ambilKelasPraktikum(input.praktikum)).filter((k) => k.kode).map((k) => [k.kode as string, k]),
   );
@@ -141,7 +160,7 @@ export async function importPraktikan(input: {
 
         const cls = kelasPerKode.get(d.kelas);
         if (!cls) return gagal(`Kelas ${d.kelas} belum dibuat untuk mata kuliah ini`);
-        if (!bolehKelola(saya, cls)) return gagal(`Kamu bukan pengampu Kelas ${d.kelas}. ${PESAN_DITOLAK_RULES}`);
+        if (!bolehKelola(saya, cls)) return gagal(`Mode uji asisten: kamu bukan pengampu Kelas ${d.kelas}`);
 
         // Cek NIM dulu supaya kuota pembuatan akun tidak terbuang untuk baris yang pasti gagal.
         try {
@@ -232,7 +251,7 @@ export async function distribusiAsprak(input: {
   onProgres?: OnProgres;
 }): Promise<HasilProses> {
   if (input.baris.length === 0) throw new ImportError('Tidak ada data yang siap dikirim.');
-  const saya = await akunSaya();
+  const saya = await aslabSaya();
   const kelasPerKode = new Map(
     (await ambilKelasPraktikum(input.praktikum)).filter((k) => k.kode).map((k) => [k.kode as string, k]),
   );
@@ -244,7 +263,7 @@ export async function distribusiAsprak(input: {
       await (async (): Promise<HasilBaris> => {
         const cls = kelasPerKode.get(d.kelas);
         if (!cls) return gagal(`Kelas ${d.kelas} belum dibuat`);
-        if (!bolehKelola(saya, cls)) return gagal(PESAN_DITOLAK_RULES);
+        if (!bolehKelola(saya, cls)) return gagal(`Mode uji asisten: kamu bukan pengampu Kelas ${d.kelas}`);
         try {
           const uid = await cariAsprak(d.email);
           if (!uid) return gagal('Akun Asprak dengan email ini tidak ditemukan');
@@ -287,9 +306,9 @@ export async function pindahAnggota(input: {
 }): Promise<HasilProses> {
   const { jenis, asal, tujuan } = input;
   if (input.uids.length === 0) throw new ImportError('Pilih minimal satu anggota.');
-  const saya = await akunSaya();
+  const saya = await aslabSaya();
   if (!bolehKelola(saya, asal) || !bolehKelola(saya, tujuan)) {
-    throw new ImportError(`Kamu harus mengampu kelas asal dan tujuan. ${PESAN_DITOLAK_RULES}`);
+    throw new ImportError('Mode uji asisten: kamu harus mengampu kelas asal dan tujuan.');
   }
 
   let asistenTujuan = [...tujuan.asistenIds];
