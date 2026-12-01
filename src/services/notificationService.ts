@@ -4,6 +4,7 @@
 
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import {
@@ -23,8 +24,10 @@ import {
 } from '@react-native-firebase/firestore';
 import { router } from 'expo-router';
 
-import { db } from '../lib/firebase';
-import type { Profile } from '../lib/types';
+import { auth, db } from '../lib/firebase';
+import type { Profile, Session } from '../lib/types';
+import { formatTanggal } from '../utils/format';
+import { waktuWib } from './jadwalService';
 
 // ─── KONFIGURASI FOREGROUND ────────────────────────────────────────────────────
 // Tampilkan notifikasi meski aplikasi sedang aktif di layar (SRS-35).
@@ -45,8 +48,35 @@ Notifications.setNotificationHandler({
 export type PushTokenDoc = {
   token: string;
   platform: 'android' | 'ios';
+  namaDevice: string;
+  email: string;
   diperbaruiPada: ReturnType<typeof serverTimestamp>;
 };
+
+/** Ambil nama perangkat yang mudah dibaca untuk identifikasi dokumen pushTokens di Firestore. */
+function ambilNamaDevice(): string {
+  const deviceName = Device.deviceName?.trim();
+  const modelName = Device.modelName?.trim();
+  const brand = Device.brand?.trim();
+
+  if (deviceName && modelName) {
+    const lowerDevice = deviceName.toLowerCase();
+    const lowerModel = modelName.toLowerCase();
+    if (lowerModel.includes(lowerDevice)) return modelName.slice(0, 150);
+    if (lowerDevice.includes(lowerModel)) return deviceName.slice(0, 150);
+    return `${deviceName} (${modelName})`.slice(0, 150);
+  }
+  if (deviceName) return deviceName.slice(0, 150);
+  if (brand && modelName) {
+    if (modelName.toLowerCase().startsWith(brand.toLowerCase())) {
+      return modelName.slice(0, 150);
+    }
+    return `${brand} ${modelName}`.slice(0, 150);
+  }
+  if (modelName) return modelName.slice(0, 150);
+  if (brand) return brand.slice(0, 150);
+  return 'Perangkat tidak diketahui';
+}
 
 /** Masa simpan notifikasi biasa sebelum dihapus otomatis (3 hari). */
 export const RETENSI_NOTIF_HARI = 3;
@@ -58,6 +88,10 @@ export type NotifData = {
   id?: string;
   /** Tandai sebagai notifikasi penting dari asisten (tidak dihapus otomatis setelah 3 hari). */
   penting?: boolean;
+  /** Penanda bahwa notifikasi ini adalah pengingat lokal sebelum jadwal sesi dimulai. */
+  pengingat?: boolean;
+  /** Sidik jari jadwal untuk mendeteksi perubahan sesi saat sinkronisasi pengingat lokal. */
+  kunciPengingat?: string;
 };
 
 /** Item riwayat notifikasi untuk kotak masuk (inbox) pengguna. */
@@ -110,31 +144,50 @@ export function navigasiDariNotif(data: NotifData | undefined, role: Profile['ro
 // ─── REGISTRASI TOKEN — SRS-34 ────────────────────────────────────────────────
 
 /**
+ * Cek dan minta izin notifikasi sistem (dipakai push notification maupun pengingat lokal).
+ * Mengembalikan false jika di web atau izin ditolak; tidak pernah melempar error.
+ */
+export async function pastikanIzinNotifikasi(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    const { status: statusSekarang } = await Notifications.getPermissionsAsync();
+    let statusAkhir = statusSekarang;
+
+    if (statusSekarang !== 'granted') {
+      const { status } = await Notifications.requestPermissionsAsync();
+      statusAkhir = status;
+    }
+
+    if (statusAkhir !== 'granted') {
+      console.warn('[Notifikasi] Izin notifikasi ditolak pengguna. Fitur notifikasi tidak aktif.');
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn('[Notifikasi] Gagal memeriksa izin notifikasi:', e);
+    return false;
+  }
+}
+
+/**
  * Minta izin notifikasi dan simpan push token ke Firestore (`pushTokens/{uid}`).
- * - Hanya berjalan di perangkat nyata (bukan emulator/Expo Go).
+ * - Hanya mendaftarkan push token di perangkat nyata (bukan emulator/Expo Go).
+ * - Izin notifikasi tetap diminta agar pengingat jadwal lokal juga bisa bekerja.
  * - Jika izin ditolak atau token gagal: kembalikan null, TIDAK melempar error.
  *   Aplikasi tetap berjalan (K7 / SRS-36).
  * @returns push token jika berhasil, null jika gagal/ditolak.
  */
-export async function daftarkanPushToken(uid: string): Promise<string | null> {
+export async function daftarkanPushToken(
+  uid: string,
+  email?: string,
+): Promise<string | null> {
+  // Cek & minta izin notifikasi terlebih dahulu (dipakai juga oleh pengingat jadwal lokal).
+  const diizinkan = await pastikanIzinNotifikasi();
+  if (!diizinkan) return null;
+
   // Push notification hanya berfungsi di perangkat fisik nyata.
   if (!Device.isDevice) {
     console.warn('[Notifikasi] Push notification hanya berjalan di perangkat nyata, bukan emulator.');
-    return null;
-  }
-
-  // Cek & minta izin notifikasi.
-  const { status: statusSekarang } = await Notifications.getPermissionsAsync();
-  let statusAkhir = statusSekarang;
-
-  if (statusSekarang !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    statusAkhir = status;
-  }
-
-  // Izin ditolak: catat peringatan, jangan crash (SRS-36 / K7).
-  if (statusAkhir !== 'granted') {
-    console.warn('[Notifikasi] Izin notifikasi ditolak pengguna. Fitur notifikasi tidak aktif.');
     return null;
   }
 
@@ -150,11 +203,21 @@ export async function daftarkanPushToken(uid: string): Promise<string | null> {
     return null; // Gagal ambil token: aplikasi tetap jalan (SRS-36).
   }
 
+  const emailTersimpan = (email?.trim() || auth.currentUser?.email?.trim() || '').slice(0, 254);
+  if (!emailTersimpan) {
+    console.warn('[Notifikasi] Email pengguna tidak tersedia; pendaftaran push token dilewati.');
+    return null;
+  }
+
+  const namaDevice = ambilNamaDevice();
+
   // Simpan token ke Firestore: pushTokens/{uid}.
   try {
     await setDoc(doc(db, 'pushTokens', uid), {
       token,
       platform: Platform.OS === 'ios' ? 'ios' : 'android',
+      namaDevice,
+      email: emailTersimpan,
       diperbaruiPada: serverTimestamp(),
     } satisfies PushTokenDoc);
   } catch (e) {
@@ -359,4 +422,179 @@ export async function hapusNotifikasiKedaluwarsa(uid: string, notifIds: string[]
   } catch (e) {
     console.warn('[Notifikasi] Gagal menghapus notifikasi kedaluwarsa:', e);
   }
+}
+
+// ─── PENGINGAT JADWAL AKAN DATANG (LOCAL SCHEDULED NOTIFICATIONS) ─────────────
+// Menjadwalkan pengingat lokal di perangkat praktikan untuk setiap sesi `belum_dibuka`:
+//   - H-1 (24 jam sebelum sesi mulai)
+//   - 30 menit sebelum sesi mulai
+// Disinkronkan ulang secara idempotent setiap daftar sesi berubah (dibuat/diubah/dibuka/dihapus).
+
+const CHANNEL_PENGINGAT_ID = 'pengingat-jadwal';
+const PREFIX_PENGINGAT_SESI = 'pengingat-sesi:';
+const MAKS_PENGINGAT_TERJADWAL = 40; // Batas aman di bawah limit 64 notifikasi terjadwal iOS.
+const PENGINGAT_H1_MS = 24 * 60 * 60 * 1000;
+const PENGINGAT_30M_MS = 30 * 60 * 1000;
+const MARGIN_TRIGGER_MS = 5 * 1000;
+
+type TargetPengingat = {
+  identifier: string;
+  triggerMs: number;
+  judul: string;
+  isi: string;
+  data: NotifData;
+};
+
+let channelPengingatSiap = false;
+let antreanPengingat: Promise<void> = Promise.resolve();
+
+function antrekanPengingat(kerja: () => Promise<void>): Promise<void> {
+  const jalankan = antreanPengingat.then(kerja, kerja);
+  antreanPengingat = jalankan.catch(() => {});
+  return jalankan;
+}
+
+async function pastikanChannelPengingat(): Promise<void> {
+  if (Platform.OS !== 'android' || channelPengingatSiap) return;
+  await Notifications.setNotificationChannelAsync(CHANNEL_PENGINGAT_ID, {
+    name: 'Pengingat Jadwal Praktikum',
+    importance: AndroidImportance.HIGH,
+    sound: 'default',
+    vibrationPattern: [0, 250, 250, 250],
+  });
+  channelPengingatSiap = true;
+}
+
+function bangunTargetPengingat(
+  uid: string,
+  sessions: Session[],
+  sekarangMs: number,
+): TargetPengingat[] {
+  const kandidat: TargetPengingat[] = [];
+  const batasMinimumMs = sekarangMs + MARGIN_TRIGGER_MS;
+
+  for (const sesi of sessions) {
+    if (sesi.status !== 'belum_dibuka') continue;
+    const mulaiMs = waktuWib(sesi.tanggal, sesi.waktuMulai);
+    if (Number.isNaN(mulaiMs) || mulaiMs <= batasMinimumMs) continue;
+
+    const tanggalTeks = formatTanggal(`${sesi.tanggal}T00:00:00`);
+    const tambah = (kode: 'h1' | 'm30', triggerMs: number, judul: string, isi: string) => {
+      if (triggerMs <= batasMinimumMs) return;
+      const kunciPengingat = `${triggerMs}|${sesi.praktikum}|${sesi.ruangan}|${sesi.tanggal}|${sesi.waktuMulai}|${sesi.waktuSelesai}`;
+      kandidat.push({
+        identifier: `${PREFIX_PENGINGAT_SESI}${uid}:${sesi.id}:${kode}`,
+        triggerMs,
+        judul,
+        isi,
+        data: {
+          layar: 'detail-sesi',
+          id: sesi.id,
+          penting: false,
+          pengingat: true,
+          kunciPengingat,
+        },
+      });
+    };
+
+    tambah(
+      'h1',
+      mulaiMs - PENGINGAT_H1_MS,
+      'Pengingat Praktikum Besok ⏰',
+      `${sesi.praktikum} besok (${tanggalTeks}) pukul ${sesi.waktuMulai}–${sesi.waktuSelesai} WIB di ${sesi.ruangan}.`,
+    );
+
+    tambah(
+      'm30',
+      mulaiMs - PENGINGAT_30M_MS,
+      'Praktikum Dimulai 30 Menit Lagi 🔔',
+      `${sesi.praktikum} mulai pukul ${sesi.waktuMulai} WIB di ${sesi.ruangan}. Bersiap untuk presensi!`,
+    );
+  }
+
+  return kandidat
+    .sort((a, b) => a.triggerMs - b.triggerMs)
+    .slice(0, MAKS_PENGINGAT_TERJADWAL);
+}
+
+/**
+ * Sinkronkan notifikasi pengingat lokal (H-1 dan 30 menit sebelum mulai) dengan daftar sesi praktikan.
+ * Aman dipanggil berulang kali: hanya membatalkan/menjadwalkan pengingat yang benar-benar berubah.
+ */
+export function sinkronkanPengingatSesi(uid: string, sessions: Session[]): Promise<void> {
+  return antrekanPengingat(async () => {
+    if (Platform.OS === 'web') return;
+
+    try {
+      const { status } = await Notifications.getPermissionsAsync();
+      if (status !== 'granted') return;
+
+      await pastikanChannelPengingat();
+
+      const targetList = bangunTargetPengingat(uid, sessions, Date.now());
+      const targetMap = new Map(targetList.map((t) => [t.identifier, t]));
+
+      const terjadwal = await Notifications.getAllScheduledNotificationsAsync();
+      const pengingatLama = new Map<string, string>();
+
+      for (const req of terjadwal) {
+        if (!req.identifier.startsWith(PREFIX_PENGINGAT_SESI)) continue;
+        const data = (req.content.data ?? {}) as Partial<NotifData>;
+        pengingatLama.set(req.identifier, String(data.kunciPengingat ?? ''));
+      }
+
+      // Batalkan pengingat lama yang sudah tidak relevan atau jadwalnya berubah.
+      for (const [id, kunciLama] of pengingatLama) {
+        const target = targetMap.get(id);
+        if (!target || target.data.kunciPengingat !== kunciLama) {
+          await Notifications.cancelScheduledNotificationAsync(id);
+          pengingatLama.delete(id);
+        }
+      }
+
+      // Jadwalkan pengingat baru atau yang baru saja diubah jadwalnya.
+      for (const target of targetList) {
+        if (pengingatLama.has(target.identifier)) continue;
+
+        const trigger: Notifications.DateTriggerInput = {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: new Date(target.triggerMs),
+          ...(Platform.OS === 'android' ? { channelId: CHANNEL_PENGINGAT_ID } : {}),
+        };
+
+        await Notifications.scheduleNotificationAsync({
+          identifier: target.identifier,
+          content: {
+            title: target.judul,
+            body: target.isi,
+            data: target.data,
+            sound: 'default',
+          },
+          trigger,
+        });
+      }
+    } catch (e) {
+      console.warn('[Notifikasi] Gagal menyinkronkan pengingat jadwal sesi:', e);
+    }
+  });
+}
+
+/**
+ * Batalkan semua pengingat jadwal sesi lokal di perangkat (misalnya saat logout atau ganti ke akun asisten).
+ */
+export function batalkanSemuaPengingatSesi(): Promise<void> {
+  return antrekanPengingat(async () => {
+    if (Platform.OS === 'web') return;
+
+    try {
+      const terjadwal = await Notifications.getAllScheduledNotificationsAsync();
+      await Promise.all(
+        terjadwal
+          .filter((req) => req.identifier.startsWith(PREFIX_PENGINGAT_SESI))
+          .map((req) => Notifications.cancelScheduledNotificationAsync(req.identifier)),
+      );
+    } catch (e) {
+      console.warn('[Notifikasi] Gagal membatalkan pengingat jadwal sesi:', e);
+    }
+  });
 }
