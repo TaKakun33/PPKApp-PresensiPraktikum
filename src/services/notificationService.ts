@@ -35,7 +35,7 @@ import { waktuWib } from './jadwalService';
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
-    shouldPlaySound: true,
+    shouldPlaySound: false,
     shouldSetBadge: false,
     shouldShowBanner: true,
     shouldShowList: true,
@@ -302,7 +302,6 @@ export async function kirimNotifikasi(
     title: judul,
     body: isi,
     data: data ?? {},
-    sound: 'default' as const,
   }));
 
   try {
@@ -459,7 +458,7 @@ async function pastikanChannelPengingat(): Promise<void> {
   await Notifications.setNotificationChannelAsync(CHANNEL_PENGINGAT_ID, {
     name: 'Pengingat Jadwal Praktikum',
     importance: AndroidImportance.HIGH,
-    sound: 'default',
+    sound: null,
     vibrationPattern: [0, 250, 250, 250],
   });
   channelPengingatSiap = true;
@@ -568,7 +567,7 @@ export function sinkronkanPengingatSesi(uid: string, sessions: Session[]): Promi
             title: target.judul,
             body: target.isi,
             data: target.data,
-            sound: 'default',
+            sound: false,
           },
           trigger,
         });
