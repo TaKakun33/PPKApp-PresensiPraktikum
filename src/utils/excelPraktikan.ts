@@ -178,6 +178,8 @@ const POLA_NIM = /^[0-9]{5,20}$/;
 export function masalahBaris(d: DataBaris): string[] {
   const m: string[] = [];
   if (!d.nama) m.push('Nama kosong');
+  // Batas yang sama dengan firestore.rules (users.nama 3–100 karakter).
+  else if (d.nama.length < 3 || d.nama.length > 100) m.push('Nama harus 3–100 karakter');
   if (!d.nim) m.push('NIM kosong');
   else if (!POLA_NIM.test(d.nim)) m.push('NIM harus 5–20 digit angka');
   if (!d.email) m.push('Email kosong');

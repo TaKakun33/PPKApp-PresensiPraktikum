@@ -1,7 +1,7 @@
 // SRS-41 — Distribusi Asprak (Programmer 2). Entry point & template TERPISAH dari import praktikan.
 // Memakai akun Asprak yang SUDAH ADA (email akun role asisten); tidak membuat akun.
 // Alur: pilih mata kuliah → Excel (bulk) atau tambah satu (single) → tinjau per baris → konfirmasi
-// → backend menambahkan Asprak ke kelas → hasil per baris.
+// → Asprak ditambahkan langsung ke kelas di Firestore → hasil per baris.
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -24,7 +24,6 @@ import SelectField from '../components/SelectField';
 import {
   AksiKecil,
   Angka,
-  BannerSimulasi,
   BarisHasil,
   Chip,
   Isian,
@@ -37,11 +36,9 @@ import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc } from '../lib/types';
 import { getDaftarPraktikum } from '../services/classService';
 import {
-  MODE_SIMULASI,
   ambilKelasPraktikum,
   bagikanTemplate,
-  buatJobId,
-  kirimDistribusiAsprak,
+  distribusiAsprak,
   pilihFileXlsx,
   type HasilProses,
 } from '../services/labDistributionService';
@@ -83,7 +80,7 @@ export default function DistribusiAsprakScreen() {
   const [diubah, setDiubah] = useState<BarisAsprak | 'baru' | null>(null);
   const [konfirmasi, setKonfirmasi] = useState(false);
   const [mengirim, setMengirim] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [progres, setProgres] = useState<string | null>(null);
   const [hasil, setHasil] = useState<HasilProses | null>(null);
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
@@ -117,7 +114,6 @@ export default function DistribusiAsprakScreen() {
 
   const perbaruiBaris = (next: BarisAsprak[]) => {
     setBaris(validasiDenganKelas(next, kelas ?? []));
-    setJobId(null);
     setHasil(null);
     setErrorKirim(null);
   };
@@ -174,7 +170,6 @@ export default function DistribusiAsprakScreen() {
   const ulang = () => {
     setBaris(null);
     setHasil(null);
-    setJobId(null);
     setErrorKirim(null);
   };
 
@@ -183,14 +178,19 @@ export default function DistribusiAsprakScreen() {
     setKonfirmasi(false);
     setMengirim(true);
     setErrorKirim(null);
-    const id = jobId ?? buatJobId('asp'); // sama saat kirim ulang
-    setJobId(id);
     try {
-      setHasil(await kirimDistribusiAsprak({ jobId: id, praktikum, baris: siapKirim }));
+      setHasil(
+        await distribusiAsprak({
+          praktikum,
+          baris: siapKirim,
+          onProgres: (selesai, total) => setProgres(`${selesai}/${total}`),
+        }),
+      );
     } catch (e) {
       setErrorKirim((e as Error)?.message ?? 'Distribusi gagal. Coba kirim ulang.');
     } finally {
       setMengirim(false);
+      setProgres(null);
     }
   };
 
@@ -201,7 +201,6 @@ export default function DistribusiAsprakScreen() {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
         {header}
-        {MODE_SIMULASI ? <BannerSimulasi /> : null}
         <Kartu>
           <Text style={gaya.judul}>1. Mata kuliah</Text>
           {daftarPraktikum === null ? (
@@ -263,7 +262,6 @@ export default function DistribusiAsprakScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
           ListHeaderComponent={
             <View style={styles.headerList}>
-              {hasil.simulasi ? <BannerSimulasi /> : null}
               <Kartu>
                 <Text style={gaya.judul}>Hasil distribusi · {praktikum}</Text>
                 <View style={gaya.ringkasRow}>
@@ -293,8 +291,7 @@ export default function DistribusiAsprakScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
         ListHeaderComponent={
           <View style={styles.headerList}>
-            {MODE_SIMULASI ? <BannerSimulasi /> : null}
-            <Kartu>
+                <Kartu>
               <Text style={gaya.judul} numberOfLines={1}>
                 {sumber}
               </Text>
@@ -324,7 +321,7 @@ export default function DistribusiAsprakScreen() {
 
       <View style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}>
         <PrimaryButton
-          label={mengirim ? 'Memproses...' : errorKirim ? 'Kirim Ulang' : `Tempatkan ${siapKirim.length} Asprak`}
+          label={mengirim ? `Memproses ${progres ?? ''}...` : errorKirim ? 'Kirim Ulang' : `Tempatkan ${siapKirim.length} Asprak`}
           icon="people-outline"
           onPress={() => setKonfirmasi(true)}
           loading={mengirim}
@@ -340,8 +337,7 @@ export default function DistribusiAsprakScreen() {
         title="Tempatkan Asprak?"
         message={
           `${siapKirim.length} Asprak akan ditambahkan ke kelas ${praktikum}. ` +
-          'Jadwal sesi dan riwayat presensi tidak berubah.' +
-          (MODE_SIMULASI ? '\n\nMode simulasi: tidak ada data yang benar-benar diubah.' : '')
+          'Jadwal sesi dan riwayat presensi tidak berubah.'
         }
         confirmLabel="Tempatkan"
         onConfirm={kirim}

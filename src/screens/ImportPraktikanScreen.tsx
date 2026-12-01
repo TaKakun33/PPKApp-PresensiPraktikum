@@ -1,6 +1,6 @@
 // SRS-40 — Layar bulk account import praktikan (Programmer 2, branch feat/aslab-distribution).
 // Alur: pilih mata kuliah → unduh template / pilih file Excel → tinjau setiap baris (ubah, terima,
-// tolak) → konfirmasi → backend membuat akun → hasil per baris.
+// tolak) → konfirmasi → akun dibuat langsung di Firebase (tanpa server) → hasil per baris.
 // Password hanya disimpan di memori layar ini, tidak pernah ditampilkan utuh di daftar maupun di log.
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -25,7 +25,6 @@ import SelectField from '../components/SelectField';
 import {
   AksiKecil,
   Angka,
-  BannerSimulasi,
   BarisHasil,
   Chip,
   Isian,
@@ -36,10 +35,8 @@ import {
 import { colors, layout } from '../constants/theme';
 import { getDaftarPraktikum } from '../services/classService';
 import {
-  MODE_SIMULASI,
   bagikanTemplate,
-  buatJobId,
-  kirimImportPraktikan,
+  importPraktikan,
   pilihFileXlsx,
   type HasilProses,
 } from '../services/labDistributionService';
@@ -71,7 +68,7 @@ export default function ImportPraktikanScreen() {
   const [diubah, setDiubah] = useState<BarisImport | null>(null);
   const [konfirmasi, setKonfirmasi] = useState(false);
   const [mengirim, setMengirim] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [progres, setProgres] = useState<{ selesai: number; total: number } | null>(null);
   const [hasil, setHasil] = useState<HasilProses | null>(null);
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
@@ -89,10 +86,9 @@ export default function ImportPraktikanScreen() {
   const siapKirim = useMemo(() => (baris ?? []).filter((b) => statusBaris(b) === 'valid'), [baris]);
   const dataPerNim = useMemo(() => new Map((baris ?? []).map((b) => [b.data.nim, b.data])), [baris]);
 
-  // Setiap perubahan baris = data berubah, jadi job lama tidak berlaku lagi.
+  // Setiap perubahan baris = data berubah, jadi hasil lama tidak berlaku lagi.
   const perbaruiBaris = (next: BarisImport[]) => {
     setBaris(validasiSemua(next));
-    setJobId(null);
     setHasil(null);
     setErrorKirim(null);
   };
@@ -125,8 +121,15 @@ export default function ImportPraktikanScreen() {
     setBaris(null);
     setNamaFile(null);
     setHasil(null);
-    setJobId(null);
     setErrorKirim(null);
+  };
+
+  // Ulangi hanya baris yang gagal (mis. kena batas ±100 akun/jam): kembali ke review berisi baris itu saja.
+  const ulangiYangGagal = () => {
+    if (!baris || !hasil) return;
+    const nimGagal = new Set(hasil.results.filter((r) => r.status === 'failed').map((r) => r.key));
+    setFilter('semua');
+    perbaruiBaris(baris.filter((b) => b.keputusan === 'terima' && nimGagal.has(b.data.nim)));
   };
 
   const setKeputusan = (id: string, keputusan: BarisImport['keputusan']) => {
@@ -147,14 +150,20 @@ export default function ImportPraktikanScreen() {
     setKonfirmasi(false);
     setMengirim(true);
     setErrorKirim(null);
-    const id = jobId ?? buatJobId('imp'); // sama saat kirim ulang
-    setJobId(id);
+    setProgres({ selesai: 0, total: siapKirim.length });
     try {
-      setHasil(await kirimImportPraktikan({ jobId: id, praktikum, baris: siapKirim }));
+      setHasil(
+        await importPraktikan({
+          praktikum,
+          baris: siapKirim,
+          onProgres: (selesai, total) => setProgres({ selesai, total }),
+        }),
+      );
     } catch (e) {
       setErrorKirim((e as Error)?.message ?? 'Import gagal. Coba kirim ulang.');
     } finally {
       setMengirim(false);
+      setProgres(null);
     }
   };
 
@@ -165,7 +174,6 @@ export default function ImportPraktikanScreen() {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
         {header}
-        {MODE_SIMULASI ? <BannerSimulasi /> : null}
         <Kartu>
           <Text style={gaya.judul}>1. Mata kuliah tujuan</Text>
           {daftarPraktikum === null ? (
@@ -218,7 +226,6 @@ export default function ImportPraktikanScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
           ListHeaderComponent={
             <View style={styles.headerList}>
-              {hasil.simulasi ? <BannerSimulasi /> : null}
               <Kartu>
                 <Text style={gaya.judul}>Hasil import · {praktikum}</Text>
                 <View style={gaya.ringkasRow}>
@@ -228,10 +235,14 @@ export default function ImportPraktikanScreen() {
                 </View>
                 {hasil.failed > 0 ? (
                   <Text style={gaya.caption}>
-                    Baris gagal tidak membuat akun. Perbaiki datanya lalu import ulang hanya baris tersebut.
+                    Lihat alasan tiap baris gagal di bawah. Perbaiki datanya bila perlu, lalu ulangi hanya baris
+                    tersebut.
                   </Text>
                 ) : null}
               </Kartu>
+              {hasil.failed > 0 ? (
+                <PrimaryButton label={`Ulangi ${hasil.failed} Baris Gagal`} icon="refresh" onPress={ulangiYangGagal} />
+              ) : null}
               <PrimaryButton label="Import File Lain" variant="secondary" onPress={ulangDariAwal} />
             </View>
           }
@@ -262,7 +273,6 @@ export default function ImportPraktikanScreen() {
         initialNumToRender={20}
         ListHeaderComponent={
           <View style={styles.headerList}>
-            {MODE_SIMULASI ? <BannerSimulasi /> : null}
             <Kartu>
               <Text style={gaya.judul} numberOfLines={1}>
                 {namaFile}
@@ -308,7 +318,13 @@ export default function ImportPraktikanScreen() {
 
       <View style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}>
         <PrimaryButton
-          label={mengirim ? 'Membuat akun...' : errorKirim ? 'Kirim Ulang' : `Buat ${siapKirim.length} Akun`}
+          label={
+            mengirim
+              ? `Membuat akun ${progres?.selesai ?? 0}/${progres?.total ?? siapKirim.length}...`
+              : errorKirim
+                ? 'Kirim Ulang'
+                : `Buat ${siapKirim.length} Akun`
+          }
           icon="people-outline"
           onPress={() => setKonfirmasi(true)}
           loading={mengirim}
@@ -316,6 +332,8 @@ export default function ImportPraktikanScreen() {
         />
         {adaInvalid ? (
           <Text style={gaya.caption}>Perbaiki atau tolak semua baris invalid sebelum membuat akun.</Text>
+        ) : mengirim ? (
+          <Text style={gaya.caption}>Jangan tutup layar ini sampai selesai.</Text>
         ) : null}
       </View>
 
@@ -324,8 +342,9 @@ export default function ImportPraktikanScreen() {
         title="Buat akun praktikan?"
         message={
           `${siapKirim.length} akun praktikan akan dibuat untuk ${praktikum} dan ditempatkan sesuai kelasnya. ` +
-          `${ringkasan?.ditolak ?? 0} baris ditolak tidak diproses.` +
-          (MODE_SIMULASI ? '\n\nMode simulasi: tidak ada akun yang benar-benar dibuat.' : '')
+          `${ringkasan?.ditolak ?? 0} baris ditolak tidak diproses.\n\n` +
+          'Akun dibuat satu per satu (±1–2 detik per akun). Firebase membatasi ±100 akun per jam; ' +
+          'baris yang melewati batas bisa diulang nanti.'
         }
         confirmLabel="Buat Akun"
         onConfirm={kirim}

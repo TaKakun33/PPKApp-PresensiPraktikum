@@ -6,15 +6,6 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, font, radius, text } from '../../constants/theme';
 import type { HasilBaris } from '../../services/labDistributionService';
 
-export function BannerSimulasi() {
-  return (
-    <View style={gaya.banner}>
-      <Ionicons name="flask-outline" size={18} color={colors.text} />
-      <Text style={gaya.bannerTeks}>Mode simulasi: backend belum terhubung, tidak ada data yang benar-benar diubah.</Text>
-    </View>
-  );
-}
-
 export function Angka({ label, nilai, warna }: { label: string; nilai: number; warna?: string }) {
   return (
     <View style={gaya.angka}>
@@ -123,8 +114,8 @@ export function BarisHasil({ hasil, judul, sub }: { hasil: HasilBaris; judul: st
         {sub ? <Text style={gaya.caption}>{sub}</Text> : null}
         {hasil.reason ? <Text style={gagal ? gaya.teksError : gaya.caption}>{hasil.reason}</Text> : null}
       </View>
-      <Lencana jenis={hasil.status === 'success' ? 'baik' : gagal ? 'buruk' : 'netral'}>
-        {hasil.status === 'success' ? 'Berhasil' : gagal ? 'Gagal' : 'Simulasi'}
+      <Lencana jenis={gagal ? 'buruk' : 'baik'}>
+        {gagal ? 'Gagal' : 'Berhasil'}
       </Lencana>
     </View>
   );
@@ -150,15 +141,6 @@ export const gaya = StyleSheet.create({
   caption: { ...text.caption },
   label: { ...text.caption, fontFamily: font.semibold, color: colors.text },
   teksError: { ...text.caption, color: colors.danger },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: radius.input,
-    backgroundColor: colors.warningTint,
-  },
-  bannerTeks: { ...text.caption, flex: 1, color: colors.text },
   ringkasRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   angka: { alignItems: 'center', flex: 1 },
   angkaNilai: { fontSize: 22, fontFamily: font.extraBold, color: colors.text },

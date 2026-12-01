@@ -1,8 +1,7 @@
 // SRS-41 — Pemindahan anggota antar kelas (Programmer 2).
 // Alur: mata kuliah → jenis (praktikan / Asprak) → kelas asal & tujuan → pilih anggota
-// → ringkasan dampak → konfirmasi → backend memindahkan → hasil per anggota.
-// Layar ini HANYA membaca data; perpindahan ditulis backend dalam satu transaksi dan tidak mengubah
-// jadwal sesi, data sesi, maupun riwayat presensi.
+// → ringkasan dampak → konfirmasi → dipindah langsung di Firestore → hasil per anggota.
+// Perpindahan hanya mengubah keanggotaan kelas; jadwal sesi, data sesi, dan riwayat presensi tidak berubah.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -12,16 +11,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ConfirmModal from '../components/ConfirmModal';
 import PrimaryButton from '../components/PrimaryButton';
 import SelectField from '../components/SelectField';
-import { Angka, BannerSimulasi, BarisHasil, Chip, Kartu, gaya } from '../components/distribusi/DistribusiUI';
+import { Angka, BarisHasil, Chip, Kartu, gaya } from '../components/distribusi/DistribusiUI';
 import { colors, layout } from '../constants/theme';
 import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc } from '../lib/types';
 import { getDaftarPraktikum, getNamaPengguna, subscribePeserta } from '../services/classService';
 import {
-  MODE_SIMULASI,
   ambilKelasPraktikum,
-  buatJobId,
-  kirimPindahAnggota,
+  pindahAnggota,
   type HasilProses,
   type JenisAnggota,
 } from '../services/labDistributionService';
@@ -44,7 +41,7 @@ export default function PindahAnggotaScreen() {
   const [dipilih, setDipilih] = useState<Set<string>>(new Set());
   const [konfirmasi, setKonfirmasi] = useState(false);
   const [mengirim, setMengirim] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [progres, setProgres] = useState<string | null>(null);
   const [hasil, setHasil] = useState<HasilProses | null>(null);
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
@@ -110,7 +107,7 @@ export default function PindahAnggotaScreen() {
     };
   }, [asal, jenis]);
 
-  // Ringkasan dampak dihitung dari data saat ini; backend tetap memeriksa ulang.
+  // Ringkasan dampak dihitung dari data saat ini; service memeriksa ulang per anggota.
   const dampak = useMemo(() => {
     if (!asal || !tujuan) return null;
     const uids = [...dipilih];
@@ -133,7 +130,6 @@ export default function PindahAnggotaScreen() {
     }
     setAnggota(null);
     setDipilih(new Set());
-    setJobId(null);
     setHasil(null);
     setErrorKirim(null);
   };
@@ -145,7 +141,6 @@ export default function PindahAnggotaScreen() {
       else next.add(uid);
       return next;
     });
-    setJobId(null);
   };
 
   const kirim = async () => {
@@ -153,16 +148,21 @@ export default function PindahAnggotaScreen() {
     setKonfirmasi(false);
     setMengirim(true);
     setErrorKirim(null);
-    const id = jobId ?? buatJobId('pnd'); // sama saat kirim ulang
-    setJobId(id);
     try {
       setHasil(
-        await kirimPindahAnggota({ jobId: id, jenis, dariKelasId: asal.id, keKelasId: tujuan.id, uids: [...dipilih] }),
+        await pindahAnggota({
+          jenis,
+          asal,
+          tujuan,
+          uids: [...dipilih],
+          onProgres: (selesai, total) => setProgres(`${selesai}/${total}`),
+        }),
       );
     } catch (e) {
       setErrorKirim((e as Error)?.message ?? 'Pemindahan gagal. Coba kirim ulang.');
     } finally {
       setMengirim(false);
+      setProgres(null);
     }
   };
 
@@ -185,7 +185,6 @@ export default function PindahAnggotaScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
           ListHeaderComponent={
             <View style={styles.headerList}>
-              {hasil.simulasi ? <BannerSimulasi /> : null}
               <Kartu>
                 <Text style={gaya.judul}>
                   {labelKelas(asal)} → {labelKelas(tujuan)}
@@ -219,7 +218,6 @@ export default function PindahAnggotaScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 130 }]}
         ListHeaderComponent={
           <View style={styles.headerList}>
-            {MODE_SIMULASI ? <BannerSimulasi /> : null}
             <Kartu>
               <Text style={gaya.judul}>1. Mata kuliah & jenis anggota</Text>
               {daftarPraktikum === null ? (
@@ -292,8 +290,7 @@ export default function PindahAnggotaScreen() {
                           disabled={k.id === asalId}
                           onPress={() => {
                             setTujuanId(k.id);
-                            setJobId(null);
-                          }}
+                                                  }}
                         />
                       ))}
                     </View>
@@ -379,7 +376,7 @@ export default function PindahAnggotaScreen() {
 
       <View style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}>
         <PrimaryButton
-          label={mengirim ? 'Memindahkan...' : errorKirim ? 'Kirim Ulang' : `Pindahkan ${dampak?.akanPindah ?? 0} Anggota`}
+          label={mengirim ? `Memindahkan ${progres ?? ''}...` : errorKirim ? 'Kirim Ulang' : `Pindahkan ${dampak?.akanPindah ?? 0} Anggota`}
           icon="swap-horizontal-outline"
           onPress={() => setKonfirmasi(true)}
           loading={mengirim}
@@ -392,8 +389,7 @@ export default function PindahAnggotaScreen() {
         title="Pindahkan anggota?"
         message={
           `${dampak?.akanPindah ?? 0} ${namaJenis} dipindah dari ${asal ? labelKelas(asal) : ''} ` +
-          `ke ${tujuan ? labelKelas(tujuan) : ''}. Jadwal sesi dan riwayat presensi tidak berubah.` +
-          (MODE_SIMULASI ? '\n\nMode simulasi: tidak ada data yang benar-benar diubah.' : '')
+          `ke ${tujuan ? labelKelas(tujuan) : ''}. Jadwal sesi dan riwayat presensi tidak berubah.`
         }
         confirmLabel="Pindahkan"
         onConfirm={kirim}

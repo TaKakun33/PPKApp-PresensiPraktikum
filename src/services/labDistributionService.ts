@@ -1,210 +1,347 @@
-// SRS-40 & SRS-41 — Service distribusi (Programmer 2: UI, parsing, validasi awal, integrasi endpoint,
-// dan logika backend). Dikerjakan paralel dengan SRS-37 (PM); perubahan role system dan
-// firestore.rules WAJIB dikoordinasikan dengan PM lebih dulu.
-// Aplikasi TIDAK menulis akun maupun keanggotaan kelas sendiri. Semua perubahan dikirim ke backend
-// tepercaya (Cloud Functions + Firebase Admin SDK) yang memvalidasi ulang semua data dari aplikasi.
+// SRS-40 & SRS-41 — Service distribusi (Programmer 2).
+// TANPA server: semua ditulis langsung ke Firebase Auth + Firestore (paket Spark, gratis), sama
+// seperti fitur lain di aplikasi. Keamanan ditegakkan oleh firestore.rules (milik PM).
 //
-// ALUR BACKEND (disepakati dengan PM), berlaku untuk ketiga endpoint:
-//   1. Aslab mengunggah Excel; aplikasi mem-parsing & memvalidasi awal, lalu mengirim baris yang diterima.
-//   2. Backend memverifikasi ID token dan memastikan role pemanggil = aslab.
-//   3. Backend memeriksa wewenang Aslab atas kelas yang dituju. Keputusan tim: Aslab = super admin,
-//      berwenang atas SEMUA kelas (lihat functions/src/wewenang.ts).
-//   4. Backend membuat akun Firebase Authentication (khusus /bulkImportPraktikan).
-//   5. Backend membuat/memperbarui profil & keanggotaan di Firestore.
+// 1. Import praktikan (SRS-40), per baris dan berurutan:
+//    a. Akun dibuat lewat instance Firebase KEDUA (APP_IMPORT), jadi sesi Aslab/asisten yang sedang
+//       login tidak ikut berganti.
+//    b. Akun baru itu menulis profilnya sendiri dalam satu batch, persis seperti registrasi biasa
+//       (authService.registerUser):  nimIndex/{nim} { uid }  +  users/{uid} { nama, email,
+//       role: 'praktikan', nim, kelasIds: [], createdAt }. Gagal → akun Auth dihapus lagi.
+//    c. Akun yang sedang login memasukkannya ke kelas lewat classService.addPeserta:
+//       classes/{kelasId}.pesertaIds, users/{uid}.kelasIds, classes/{kelasId}/peserta/{uid}.
+//    Firebase membatasi pembuatan akun dari aplikasi (±100 akun/jam per jaringan). Saat batas
+//    tercapai, baris sisanya ditandai gagal dan bisa diulang nanti lewat "Ulangi baris gagal".
 //
-// KONTRAK DRAF. Semua: POST {EXPO_PUBLIC_BACKEND_URL}/<endpoint>,
-// header Authorization: Bearer <Firebase ID token>, body JSON, jobId sama untuk kirim ulang (idempotency).
-// Error umum: 401 token tidak valid, 403 bukan aslab / di luar cakupan → aplikasi menampilkan pesan.
+// 2. Distribusi Asprak (SRS-41): cari akun asisten dari email, tambahkan ke classes.asistenIds.
+// 3. Pindah anggota (SRS-41): praktikan lewat removePeserta + addPeserta (rollback ke kelas asal bila
+//    gagal); Asprak lewat satu batch asistenIds asal & tujuan. Sesi & presensi tidak disentuh.
 //
-// 1. /bulkImportPraktikan (SRS-40, dokumen Sprint 4 bagian 7.2)
-//    Body:  { jobId, praktikum, rows: [{ nama, nim, email, password, kelas }] }
-//    Respon: { total, success, failed, results: [{ key: nim, status, reason? }] }  — TANPA password.
-//    Backend per baris: buat akun Auth, lalu dalam satu batch tulis 3 lokasi (sama seperti addPeserta):
-//      a. users/{uid}                        { nama, nim, email, role: 'praktikan', kelasIds: [kelasId] }
-//      b. classes/{kelasId}.pesertaIds       arrayUnion(uid)
-//      c. classes/{kelasId}/peserta/{uid}    { nama, nim, ditambahkanPada }
-//    kelasId = `${slugPraktikum(praktikum)}_${kelas}`. Tolak baris bila: kelas belum ada, Aslab tidak
-//    berwenang, NIM/email sudah terdaftar, atau bentrok kelas lain di praktikum yang sama.
-//    Password tidak pernah dikembalikan maupun dicatat di log.
-//
-// 2. /distribusiAsprak (SRS-41, akun Asprak SUDAH ADA)
-//    Body:  { jobId, praktikum, rows: [{ email, kelas }] }
-//    Respon: { total, success, failed, results: [{ key: email, status, reason? }] }
-//    Backend: cari akun dari email (harus role asisten), tambahkan ke classes.asistenIds,
-//    tolak bila sudah terdaftar di kelas itu atau melebihi MAKS_ASISTEN_KELAS.
-//
-// 3. /pindahAnggota (SRS-41)
-//    Body:  { jobId, jenis: 'praktikan'|'asprak', dariKelasId, keKelasId, uids: string[] }
-//    Respon: { total, success, failed, results: [{ key: uid, status, reason? }] }
-//    Backend: dalam satu transaksi keluarkan dari kelas asal & masukkan ke kelas tujuan, menjaga
-//    pesertaIds/asistenIds, subkoleksi peserta, dan users.kelasIds tetap konsisten. TIDAK mengubah
-//    sessions, attendances, maupun riwayat; anggota yang sudah ada di tujuan dilewati.
-//
-// Selama EXPO_PUBLIC_BACKEND_URL kosong, service berjalan dalam MODE SIMULASI: tidak ada data yang
-// ditulis. Layar menampilkan label simulasi dengan jelas.
-import { getIdToken } from '@react-native-firebase/auth';
-import { collection, getDocs, query, where } from '@react-native-firebase/firestore';
+// IZIN RULES (koordinasi PM, SRS-37). Yang sudah jalan dengan rules sekarang: import & pindah
+// praktikan oleh asisten PENGAMPU kelas tujuan/asal. Yang butuh izin role `aslab` (super admin,
+// berwenang atas semua kelas) dari PM:
+//    - classes/{id} update pesertaIds & asistenIds untuk kelas mana pun
+//    - classes/{id}/peserta/{uid} create/delete untuk kelas mana pun
+//    - users/{uid} update kelasIds praktikan; users list untuk mencari asisten berdasarkan email
+// Tanpa izin itu, baris terkait gagal dengan pesan "ditolak rules" (tidak ada data setengah jadi).
+import { getApp, getApps, initializeApp, type ReactNativeFirebase } from '@react-native-firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getAuth,
+  signOut,
+} from '@react-native-firebase/auth';
+import {
+  arrayRemove,
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  limit,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+} from '@react-native-firebase/firestore';
 import { File, Paths } from 'expo-file-system';
 
+import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import { auth, db } from '../lib/firebase';
-import type { ClassDoc } from '../lib/types';
-import { buatTemplateAsprak } from '../utils/excelAsprak';
-import { buatTemplatePraktikan, type BarisImport } from '../utils/excelPraktikan';
-import type { BarisAsprak } from '../utils/excelAsprak';
-import { slugPraktikum } from './classService';
+import type { ClassDoc, Profile } from '../lib/types';
+import { buatTemplateAsprak, type BarisAsprak } from '../utils/excelAsprak';
+import { buatTemplatePraktikan, type BarisImport, type DataBaris } from '../utils/excelPraktikan';
+import { addPeserta, removePeserta, slugPraktikum, tungguTulis } from './classService';
 
-const URL_BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL?.trim() ?? '').replace(/\/+$/, '');
-const BATAS_WAKTU_MS = 120_000;
-
-export const MODE_SIMULASI = URL_BACKEND === '';
-
-export type StatusHasil = 'success' | 'failed' | 'simulasi';
+export type StatusHasil = 'success' | 'failed';
 
 /** key = NIM (praktikan), email (Asprak), atau uid (pindah anggota). */
 export type HasilBaris = { key: string; status: StatusHasil; reason?: string };
 
-export type HasilProses = {
-  total: number;
-  success: number;
-  failed: number;
-  results: HasilBaris[];
-  simulasi: boolean;
-};
+export type HasilProses = { total: number; success: number; failed: number; results: HasilBaris[] };
+
+/** Dipanggil setiap satu baris selesai, untuk teks "Memproses 12/198". */
+export type OnProgres = (selesai: number, total: number) => void;
 
 export class ImportError extends Error {}
 
 const PESAN_PERLU_BUILD = 'Fitur ini butuh versi aplikasi terbaru. Pasang dev build EAS terbaru lalu coba lagi.';
+const PESAN_DITOLAK_RULES = 'Ditolak rules Firestore. Akun ini belum punya izin (butuh izin role aslab dari PM).';
+const PESAN_BATAS_AKUN =
+  'Batas pembuatan akun Firebase tercapai (±100 akun/jam). Ulangi baris ini sekitar 1 jam lagi.';
 
-// Modul native dimuat saat dipakai, bukan saat file dibaca: dev build lama yang belum memuat modul
-// ini tetap bisa membuka aplikasi (pola yang sama dengan QrScannerPresensi / ExpoCamera).
-type ModulSharing = typeof import('expo-sharing');
-type ModulPicker = typeof import('expo-document-picker');
+const kodeError = (e: unknown) => String((e as { code?: unknown })?.code ?? '');
+const ditolakRules = (e: unknown) => kodeError(e).includes('permission-denied');
 
-function muatSharing(): ModulSharing {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('expo-sharing') as ModulSharing;
-  } catch {
-    throw new ImportError(PESAN_PERLU_BUILD);
-  }
+function ringkas(results: HasilBaris[]): HasilProses {
+  const success = results.filter((r) => r.status === 'success').length;
+  return { total: results.length, success, failed: results.length - success, results };
 }
 
-export function muatDocumentPicker(): ModulPicker {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('expo-document-picker') as ModulPicker;
-  } catch {
-    throw new ImportError(PESAN_PERLU_BUILD);
-  }
+/** Akun yang sedang login. Role dipakai untuk memeriksa wewenang sebelum menulis apa pun. */
+async function akunSaya(): Promise<{ uid: string; role: string }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new ImportError('Sesi login berakhir. Silakan masuk lagi.');
+  const snap = await getDoc(doc(db, 'users', uid));
+  return { uid, role: String(snap.data()?.role ?? '') };
 }
 
-/** ID job baru per konfirmasi. Dipakai ulang saat kirim ulang supaya backend tidak memproses dua kali. */
-export function buatJobId(awalan: string): string {
-  const acak = Math.random().toString(36).slice(2, 10);
-  return `${awalan}_${Date.now().toString(36)}_${acak}`;
+/** Aslab = super admin (semua kelas). Asisten hanya kelas yang ia ampu. */
+function bolehKelola(saya: { uid: string; role: string }, cls: ClassDoc): boolean {
+  return saya.role === 'aslab' || cls.asistenIds.includes(saya.uid);
 }
 
-// ── Pemanggilan backend ───────────────────────────────────────────────────────
+// ── Instance Firebase kedua untuk membuat akun ────────────────────────────────
 
-async function panggilBackend(endpoint: string, body: object, keys: string[]): Promise<HasilProses> {
-  if (keys.length === 0) throw new ImportError('Tidak ada data yang siap dikirim.');
+const APP_IMPORT = 'ppk-import-akun';
 
-  if (MODE_SIMULASI) {
-    await new Promise((r) => setTimeout(r, 600));
-    return {
-      total: keys.length,
-      success: 0,
-      failed: 0,
-      simulasi: true,
-      results: keys.map((key) => ({
-        key,
-        status: 'simulasi',
-        reason: 'Mode simulasi: backend belum terhubung, tidak ada data yang diubah.',
-      })),
-    };
-  }
-
-  const user = auth.currentUser;
-  if (!user) throw new ImportError('Sesi login berakhir. Silakan masuk lagi.');
-  const token = await getIdToken(user);
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), BATAS_WAKTU_MS);
-  let res: Response;
-  try {
-    res = await fetch(`${URL_BACKEND}/${endpoint}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-  } catch (e) {
-    throw new ImportError(
-      (e as Error)?.name === 'AbortError'
-        ? 'Server terlalu lama merespons. Kirim ulang: data yang sudah diproses tidak akan digandakan.'
-        : 'Tidak dapat menghubungi server. Periksa koneksi internet lalu kirim ulang.',
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  if (res.status === 401 || res.status === 403) throw new ImportError('Akun ini tidak berwenang melakukan aksi ini.');
-  if (!res.ok) throw new ImportError(`Server menolak permintaan (kode ${res.status}). Coba lagi nanti.`);
-
-  const data = (await res.json().catch(() => null)) as { results?: unknown } | null;
-  if (!data || !Array.isArray(data.results)) throw new ImportError('Respon server tidak dikenali.');
-  // Hanya ambil field yang diharapkan; abaikan field lain dari server.
-  const results: HasilBaris[] = (data.results as Record<string, unknown>[]).map((r) => ({
-    key: String(r.key ?? ''),
-    status: r.status === 'success' ? 'success' : 'failed',
-    reason: r.reason ? String(r.reason) : undefined,
-  }));
-  return {
-    total: results.length,
-    success: results.filter((r) => r.status === 'success').length,
-    failed: results.filter((r) => r.status === 'failed').length,
-    results,
-    simulasi: false,
-  };
+async function appImport(): Promise<ReactNativeFirebase.FirebaseApp> {
+  const ada = getApps().find((a) => a.name === APP_IMPORT);
+  if (ada) return ada;
+  return initializeApp(getApp().options, APP_IMPORT);
 }
 
-/** SRS-40: kirim baris praktikan yang DITERIMA & VALID. Password hanya ada di body request HTTPS ini. */
-export function kirimImportPraktikan(input: { jobId: string; praktikum: string; baris: BarisImport[] }) {
-  const rows = input.baris.map(({ data: d }) => ({
-    nama: d.nama,
-    nim: d.nim,
-    email: d.email,
-    password: d.password,
-    kelas: d.kelas,
-  }));
-  return panggilBackend(
-    'bulkImportPraktikan',
-    { jobId: input.jobId, praktikum: input.praktikum, rows },
-    rows.map((r) => r.nim),
+// ── SRS-40: import praktikan ──────────────────────────────────────────────────
+
+/** NIM sudah dipakai praktikan lain? (query yang diizinkan rules untuk asisten: role + limit kecil). */
+async function nimTerpakai(nim: string): Promise<boolean> {
+  const snap = await getDocs(
+    query(collection(db, 'users'), where('role', '==', 'praktikan'), where('nim', '==', nim), limit(1)),
   );
+  return !snap.empty;
+}
+
+/** SRS-40: buat akun praktikan dari baris yang DITERIMA & VALID, lalu tempatkan ke kelasnya. */
+export async function importPraktikan(input: {
+  praktikum: string;
+  baris: BarisImport[];
+  onProgres?: OnProgres;
+}): Promise<HasilProses> {
+  if (input.baris.length === 0) throw new ImportError('Tidak ada data yang siap dikirim.');
+  const saya = await akunSaya();
+  const kelasPerKode = new Map(
+    (await ambilKelasPraktikum(input.praktikum)).filter((k) => k.kode).map((k) => [k.kode as string, k]),
+  );
+
+  let app: ReactNativeFirebase.FirebaseApp;
+  try {
+    app = await appImport();
+  } catch {
+    throw new ImportError(PESAN_PERLU_BUILD);
+  }
+  const authImport = getAuth(app);
+  const dbImport = getFirestore(app);
+
+  let batasTercapai = false;
+
+  const satuPraktikan = async (d: DataBaris): Promise<HasilBaris> => {
+        const gagal = (reason: string): HasilBaris => ({ key: d.nim, status: 'failed', reason });
+        if (batasTercapai) return gagal(PESAN_BATAS_AKUN);
+
+        const cls = kelasPerKode.get(d.kelas);
+        if (!cls) return gagal(`Kelas ${d.kelas} belum dibuat untuk mata kuliah ini`);
+        if (!bolehKelola(saya, cls)) return gagal(`Kamu bukan pengampu Kelas ${d.kelas}. ${PESAN_DITOLAK_RULES}`);
+
+        // Cek NIM dulu supaya kuota pembuatan akun tidak terbuang untuk baris yang pasti gagal.
+        try {
+          if (await nimTerpakai(d.nim)) return gagal('NIM sudah terdaftar');
+        } catch (e) {
+          if (ditolakRules(e)) return gagal(PESAN_DITOLAK_RULES);
+          return gagal('Gagal memeriksa NIM. Periksa koneksi lalu ulangi');
+        }
+
+        // a. Akun Authentication (di instance kedua).
+        let uid: string;
+        try {
+          uid = (await createUserWithEmailAndPassword(authImport, d.email, d.password)).user.uid;
+        } catch (e) {
+          const kode = kodeError(e);
+          if (kode.includes('email-already-in-use')) return gagal('Email sudah terdaftar');
+          if (kode.includes('too-many-requests')) {
+            batasTercapai = true;
+            return gagal(PESAN_BATAS_AKUN);
+          }
+          if (kode.includes('invalid-email')) return gagal('Email ditolak oleh Firebase');
+          if (kode.includes('weak-password')) return gagal('Password terlalu lemah menurut Firebase');
+          if (kode.includes('network')) return gagal('Koneksi terputus. Ulangi baris ini');
+          return gagal('Gagal membuat akun. Ulangi baris ini');
+        }
+
+        // b. Profil + klaim NIM oleh akun baru itu sendiri (jalur registrasi yang sudah diizinkan rules).
+        try {
+          const batch = writeBatch(dbImport);
+          batch.set(doc(dbImport, 'nimIndex', d.nim), { uid });
+          batch.set(doc(dbImport, 'users', uid), {
+            nama: d.nama,
+            email: d.email,
+            role: 'praktikan',
+            nim: d.nim,
+            kelasIds: [],
+            createdAt: serverTimestamp(),
+          });
+          await tungguTulis(batch.commit());
+        } catch (e) {
+          const pengguna = authImport.currentUser;
+          if (pengguna) await deleteUser(pengguna).catch(() => undefined);
+          // nimIndex yang sudah ada tidak bisa ditimpa → rules menolak: NIM dipakai akun lain.
+          return gagal(ditolakRules(e) ? 'NIM sudah terdaftar' : 'Gagal menyimpan profil, akun dibatalkan');
+        } finally {
+          await signOut(authImport).catch(() => undefined);
+        }
+
+        // c. Masuk kelas oleh akun yang sedang login.
+        const profil: Profile = { id: uid, nama: d.nama, email: d.email, role: 'praktikan', nim: d.nim, kelasIds: [] };
+        try {
+          await addPeserta(cls, profil);
+        } catch (e) {
+          return gagal(
+            `Akun sudah dibuat, tetapi belum masuk Kelas ${d.kelas} (${(e as Error)?.message ?? 'gagal'}). ` +
+              'Tambahkan lewat Kelola Kelas dengan NIM ini',
+          );
+        }
+        return { key: d.nim, status: 'success' };
+  };
+
+  const results: HasilBaris[] = [];
+  try {
+    // Berurutan (bukan paralel): instance kedua hanya bisa login sebagai satu akun baru pada satu waktu.
+    for (const [i, b] of input.baris.entries()) {
+      results.push(await satuPraktikan(b.data));
+      input.onProgres?.(i + 1, input.baris.length);
+    }
+  } finally {
+    await signOut(authImport).catch(() => undefined);
+  }
+  return ringkas(results);
+}
+
+// ── SRS-41: distribusi Asprak ─────────────────────────────────────────────────
+
+async function cariAsprak(email: string): Promise<string | null> {
+  const snap = await getDocs(
+    query(collection(db, 'users'), where('role', '==', 'asisten'), where('email', '==', email), limit(1)),
+  );
+  return snap.empty ? null : snap.docs[0].id;
 }
 
 /** SRS-41: tambahkan Asprak (akun yang sudah ada) ke kelas. */
-export function kirimDistribusiAsprak(input: { jobId: string; praktikum: string; baris: BarisAsprak[] }) {
-  const rows = input.baris.map(({ data: d }) => ({ email: d.email, kelas: d.kelas }));
-  return panggilBackend(
-    'distribusiAsprak',
-    { jobId: input.jobId, praktikum: input.praktikum, rows },
-    rows.map((r) => r.email),
+export async function distribusiAsprak(input: {
+  praktikum: string;
+  baris: BarisAsprak[];
+  onProgres?: OnProgres;
+}): Promise<HasilProses> {
+  if (input.baris.length === 0) throw new ImportError('Tidak ada data yang siap dikirim.');
+  const saya = await akunSaya();
+  const kelasPerKode = new Map(
+    (await ambilKelasPraktikum(input.praktikum)).filter((k) => k.kode).map((k) => [k.kode as string, k]),
   );
+
+  const results: HasilBaris[] = [];
+  for (const [i, { data: d }] of input.baris.entries()) {
+    const gagal = (reason: string): HasilBaris => ({ key: d.email, status: 'failed', reason });
+    results.push(
+      await (async (): Promise<HasilBaris> => {
+        const cls = kelasPerKode.get(d.kelas);
+        if (!cls) return gagal(`Kelas ${d.kelas} belum dibuat`);
+        if (!bolehKelola(saya, cls)) return gagal(PESAN_DITOLAK_RULES);
+        try {
+          const uid = await cariAsprak(d.email);
+          if (!uid) return gagal('Akun Asprak dengan email ini tidak ditemukan');
+          if (cls.asistenIds.includes(uid)) return gagal(`Sudah menjadi Asprak Kelas ${d.kelas}`);
+          if (cls.asistenIds.length >= MAKS_ASISTEN_KELAS) {
+            return gagal(`Kelas ${d.kelas} sudah punya ${MAKS_ASISTEN_KELAS} Asprak`);
+          }
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'classes', cls.id), { asistenIds: arrayUnion(uid) });
+          await tungguTulis(batch.commit());
+          cls.asistenIds = [...cls.asistenIds, uid]; // kuota baris berikutnya ikut terhitung
+          return { key: d.email, status: 'success' };
+        } catch (e) {
+          return gagal(ditolakRules(e) ? PESAN_DITOLAK_RULES : 'Gagal menyimpan. Ulangi baris ini');
+        }
+      })(),
+    );
+    input.onProgres?.(i + 1, input.baris.length);
+  }
+  return ringkas(results);
 }
+
+// ── SRS-41: pindah anggota ────────────────────────────────────────────────────
 
 export type JenisAnggota = 'praktikan' | 'asprak';
 
+async function profilPraktikan(uid: string): Promise<Profile | null> {
+  const snap = await getDoc(doc(db, 'users', uid));
+  const v = snap.data();
+  return v ? ({ id: uid, ...v } as Profile) : null;
+}
+
 /** SRS-41: pindahkan anggota antar kelas tanpa mengubah jadwal sesi maupun riwayat presensi. */
-export function kirimPindahAnggota(input: {
-  jobId: string;
+export async function pindahAnggota(input: {
   jenis: JenisAnggota;
-  dariKelasId: string;
-  keKelasId: string;
+  asal: ClassDoc;
+  tujuan: ClassDoc;
   uids: string[];
-}) {
-  return panggilBackend('pindahAnggota', input, input.uids);
+  onProgres?: OnProgres;
+}): Promise<HasilProses> {
+  const { jenis, asal, tujuan } = input;
+  if (input.uids.length === 0) throw new ImportError('Pilih minimal satu anggota.');
+  const saya = await akunSaya();
+  if (!bolehKelola(saya, asal) || !bolehKelola(saya, tujuan)) {
+    throw new ImportError(`Kamu harus mengampu kelas asal dan tujuan. ${PESAN_DITOLAK_RULES}`);
+  }
+
+  let asistenTujuan = [...tujuan.asistenIds];
+  const results: HasilBaris[] = [];
+  for (const [i, uid] of input.uids.entries()) {
+    const gagal = (reason: string): HasilBaris => ({ key: uid, status: 'failed', reason });
+    results.push(
+      await (async (): Promise<HasilBaris> => {
+        if (jenis === 'asprak') {
+          if (asistenTujuan.includes(uid)) return gagal('Sudah ada di kelas tujuan');
+          if (asistenTujuan.length >= MAKS_ASISTEN_KELAS) return gagal('Kuota Asprak kelas tujuan penuh');
+          try {
+            const batch = writeBatch(db);
+            batch.update(doc(db, 'classes', asal.id), { asistenIds: arrayRemove(uid) });
+            batch.update(doc(db, 'classes', tujuan.id), { asistenIds: arrayUnion(uid) });
+            await tungguTulis(batch.commit());
+          } catch (e) {
+            return gagal(ditolakRules(e) ? PESAN_DITOLAK_RULES : 'Gagal menyimpan. Ulangi');
+          }
+          asistenTujuan = [...asistenTujuan, uid];
+          return { key: uid, status: 'success' };
+        }
+
+        if (tujuan.pesertaIds.includes(uid)) return gagal('Sudah ada di kelas tujuan');
+        const profil = await profilPraktikan(uid).catch(() => null);
+        if (!profil) return gagal('Profil praktikan tidak dapat dibaca');
+        try {
+          await removePeserta(asal, uid);
+        } catch (e) {
+          return gagal(ditolakRules(e) ? PESAN_DITOLAK_RULES : 'Gagal mengeluarkan dari kelas asal');
+        }
+        const kelasLain = (profil.kelasIds ?? []).filter((k) => k !== asal.id);
+        try {
+          await addPeserta({ ...tujuan, pesertaIds: [] }, { ...profil, kelasIds: kelasLain });
+        } catch (e) {
+          // Rollback: kembalikan ke kelas asal supaya praktikan tidak kehilangan kelas.
+          const kembali = await addPeserta({ ...asal, pesertaIds: [] }, { ...profil, kelasIds: kelasLain })
+            .then(() => true)
+            .catch(() => false);
+          const alasan = (e as Error)?.message ?? 'gagal';
+          return gagal(
+            kembali
+              ? `Tidak dipindah: ${alasan}`
+              : `Keluar dari kelas asal tetapi gagal masuk tujuan (${alasan}). Tambahkan manual lewat Kelola Kelas`,
+          );
+        }
+        return { key: uid, status: 'success' };
+      })(),
+    );
+    input.onProgres?.(i + 1, input.uids.length);
+  }
+  return ringkas(results);
 }
 
 // ── Data baca (read-only) ─────────────────────────────────────────────────────
@@ -230,7 +367,30 @@ export async function ambilKelasPraktikum(praktikum: string): Promise<ClassDoc[]
     .sort((a, b) => (a.kode ?? a.namaKelas).localeCompare(b.kode ?? b.namaKelas));
 }
 
-// ── Template ──────────────────────────────────────────────────────────────────
+// ── Template & file ───────────────────────────────────────────────────────────
+
+// Modul native dimuat saat dipakai, bukan saat file dibaca: dev build lama yang belum memuat modul
+// ini tetap bisa membuka aplikasi (pola yang sama dengan QrScannerPresensi / ExpoCamera).
+type ModulSharing = typeof import('expo-sharing');
+type ModulPicker = typeof import('expo-document-picker');
+
+function muatSharing(): ModulSharing {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-sharing') as ModulSharing;
+  } catch {
+    throw new ImportError(PESAN_PERLU_BUILD);
+  }
+}
+
+export function muatDocumentPicker(): ModulPicker {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-document-picker') as ModulPicker;
+  } catch {
+    throw new ImportError(PESAN_PERLU_BUILD);
+  }
+}
 
 /** Simpan template .xlsx ke cache lalu buka lembar bagikan (Simpan ke Drive/Files, kirim, dll). */
 export async function bagikanTemplate(jenis: 'praktikan' | 'asprak'): Promise<void> {

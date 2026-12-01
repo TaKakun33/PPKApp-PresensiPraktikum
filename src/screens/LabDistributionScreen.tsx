@@ -5,9 +5,8 @@ import { Stack, router, type Href } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BannerSimulasi, gaya } from '../components/distribusi/DistribusiUI';
+import { gaya } from '../components/distribusi/DistribusiUI';
 import { colors, layout } from '../constants/theme';
-import { MODE_SIMULASI } from '../services/labDistributionService';
 
 const MENU: { href: Href; icon: keyof typeof Ionicons.glyphMap; judul: string; isi: string }[] = [
   {
@@ -35,7 +34,6 @@ export default function LabDistributionScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <Stack.Screen options={{ headerShown: true, title: 'Distribusi' }} />
-      {MODE_SIMULASI ? <BannerSimulasi /> : null}
       {MENU.map((m) => (
         <Pressable
           key={m.judul}
