@@ -146,6 +146,8 @@ export default function ProfileScreen() {
   };
 
   const isAsisten = profile.role === 'asisten';
+  const isPraktikan = profile.role === 'praktikan';
+  const roleLabel = profile.role === 'aslab' ? 'Aslab' : isAsisten ? 'Asisten' : 'Praktikan';
   const initial = (profile.nama.trim()[0] ?? '?').toUpperCase();
 
   return (
@@ -163,7 +165,7 @@ export default function ProfileScreen() {
           </View>
           <Text style={styles.name}>{profile.nama}</Text>
           <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{isAsisten ? 'Asisten' : 'Praktikan'}</Text>
+            <Text style={styles.roleText}>{roleLabel}</Text>
           </View>
 
           <View style={styles.infoRow}>
@@ -173,7 +175,7 @@ export default function ProfileScreen() {
               {profile.email}
             </Text>
           </View>
-          {!isAsisten && profile.nim ? (
+          {isPraktikan && profile.nim ? (
             <View style={styles.infoRow}>
               <Ionicons name="card-outline" size={16} color={colors.placeholder} />
               <Text style={styles.infoLabel}>NIM</Text>

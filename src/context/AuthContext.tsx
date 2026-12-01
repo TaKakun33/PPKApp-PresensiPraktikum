@@ -1,7 +1,7 @@
 // FILE AKMAL (feat/auth-leave-ai) — SRS-11 & SRS-12. Sebelumnya stub PM.
 // Firebase Auth + profil real-time dari Firestore (`users/{uid}`).
 // Ekspor: AuthProvider (dibungkus di _layout.tsx), useAuth() (dipakai semua layar).
-// Dokumen profil: { nama, email, role: "asisten"|"praktikan", nim?, kelasIds?, createdAt }.
+// Dokumen profil: { nama, email, role: "aslab"|"asisten"|"praktikan", nim?, kelasIds?, createdAt }.
 //
 // Perubahan dari stub PM:
 //  - Ada register() (profil dibuat saat registrasi, bukan manual oleh admin).
@@ -18,7 +18,6 @@ import React, { createContext, ReactNode, useContext, useEffect, useRef, useStat
 import { auth } from '../lib/firebase';
 import type { Profile } from '../lib/types';
 import {
-  discardIncompleteAccount,
   getAuthErrorMessage,
   isRegistering,
   registerUser,
@@ -55,6 +54,41 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 // Batas tunggu profil pertama kali (jika offline dan belum ada cache).
 const PROFILE_TIMEOUT_MS = 10000;
 
+function isValidProfileData(
+  data: Omit<Profile, 'id'>,
+  authEmail: string | null,
+): boolean {
+  if (
+    typeof data.nama !== 'string'
+    || data.nama.trim().length < 3
+    || data.nama.length > 100
+    || typeof data.email !== 'string'
+    || data.email.trim().length === 0
+  ) {
+    return false;
+  }
+
+  if (authEmail && data.email.trim().toLowerCase() !== authEmail.trim().toLowerCase()) {
+    return false;
+  }
+
+  if (data.role === 'praktikan') {
+    return (
+      typeof data.nim === 'string'
+      && /^[0-9]{5,20}$/.test(data.nim)
+      && (
+        data.kelasIds === undefined
+        || (
+          Array.isArray(data.kelasIds)
+          && data.kelasIds.every((kelasId) => typeof kelasId === 'string')
+        )
+      )
+    );
+  }
+
+  return data.role === 'aslab' || data.role === 'asisten';
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
   const [authError, setAuthError] = useState<string | null>(null);
@@ -76,20 +110,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribeProfile = null;
       clearTimer();
     };
-    // Gagal memuat profil: keluarkan pengguna dengan pesan jelas (supaya tidak terjebak di state aneh).
-    const failProfile = (message: string) => {
-      stopProfile();
-      setAuthError(message);
-      setState({ status: 'unauthenticated' });
-      signOutUser().catch(() => {});
+    // Profil tidak lengkap atau tidak valid. Tetap terautentikasi di Firebase, tetapi jangan beri
+    // akses aplikasi. Listener tetap hidup agar profil yang diperbaiki admin segera terbaca.
+    const markProfileUnavailable = (message: string) => {
+      clearTimer();
+      setAuthError(null);
+      setProfileError(message);
+      setState({ status: 'loading' });
     };
-    // Profil tidak ada di server (sudah dipastikan bukan cache): registrasi sebelumnya tidak selesai.
-    // Akun Auth yatim dihapus agar pengguna bisa mendaftar ulang dengan email yang sama.
-    const failMissingProfile = () => {
-      stopProfile();
-      setAuthError('Pendaftaran akun ini sebelumnya tidak selesai. Akun dibersihkan, silakan daftar ulang.');
-      setState({ status: 'unauthenticated' });
-      discardIncompleteAccount().catch(() => {});
+    const failProfile = (message: string) => {
+      markProfileUnavailable(message);
     };
 
     stopProfileRef.current = stopProfile;
@@ -124,13 +154,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!snap.exists) {
             if (isRegistering()) return; // profil sedang ditulis oleh register()
             if (snap.fromCache) return; // mungkin hanya belum sampai dari server; timer yang menjaga
-            failMissingProfile();
+            markProfileUnavailable(
+              'Profil pengguna belum tersedia. Hubungi administrator untuk melengkapi provisioning profil akun ini.',
+            );
             return;
           }
 
           const data = snap.data;
-          if (!data || (data.role !== 'asisten' && data.role !== 'praktikan')) {
-            failProfile('Peran akun tidak valid. Hubungi admin.');
+          if (!data || !isValidProfileData(data, firebaseUser.email)) {
+            markProfileUnavailable('Profil atau peran akun tidak valid. Hubungi administrator untuk memperbaikinya.');
             return;
           }
 

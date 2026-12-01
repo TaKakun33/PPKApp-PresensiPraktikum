@@ -3,6 +3,7 @@ import type { KodeKelas, Role, StatusSesi, StatusIzin } from "./constants";
 // Profil pengguna — dokumen di koleksi "users", dibuat otomatis saat registrasi (authService.registerUser).
 // Praktikan: nim wajib; kelasIds dimulai kosong dan diisi asisten saat menambahkannya sebagai peserta kelas.
 // Asisten: tanpa nim/kelasIds (kelas dicari lewat classes.asistenIds); email harus terdaftar di allowedAssistants.
+// Aslab: diprovisioning administrator pada users/{uid}; tidak dibuat melalui registrasi publik.
 export type Profile = {
   id: string;
   nama: string;

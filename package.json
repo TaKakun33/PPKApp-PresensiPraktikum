@@ -40,10 +40,13 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "firebase": "13.1.0",
+    "firebase-tools": "^15.37.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -52,7 +55,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test:rules": "firebase emulators:exec --project demo-srs37 --only firestore \"node --test tests/firestore.rules.test.mjs\""
   },
   "private": true
 }

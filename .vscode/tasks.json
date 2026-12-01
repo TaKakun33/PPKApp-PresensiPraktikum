@@ -145,6 +145,17 @@
 			"problemMatcher": [
 				"$tsc"
 			]
+		},
+		{
+			"label": "Run SRS-37 Firestore Rules tests",
+			"type": "shell",
+			"command": "npm.cmd",
+			"args": [
+				"run",
+				"test:rules"
+			],
+			"isBackground": false,
+			"problemMatcher": []
 		}
 	]
 }

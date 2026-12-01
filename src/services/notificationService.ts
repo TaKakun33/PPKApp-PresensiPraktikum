@@ -89,6 +89,11 @@ export function apakahNotifKedaluwarsa(
 export function navigasiDariNotif(data: NotifData | undefined, role: Profile['role']): boolean {
   if (!data?.layar) return false;
 
+  if (role === 'aslab') {
+    router.replace('/');
+    return true;
+  }
+
   switch (data.layar) {
     case 'detail-sesi':
       if (data.id) {

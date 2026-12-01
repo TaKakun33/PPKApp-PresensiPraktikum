@@ -19,6 +19,10 @@ service cloud.firestore {
       return signedIn() && myProfile().get('role', '') == 'praktikan';
     }
 
+    function hasOperationalRole() {
+      return isAsisten() || isPraktikan();
+    }
+
     function profileOf(uid) {
       return get(/databases/$(database)/documents/users/$(uid)).data;
     }
@@ -115,13 +119,17 @@ service cloud.firestore {
     // Daftar email yang boleh mendaftar sebagai asisten. ID dokumen = email dengan
     // HURUF KECIL (contoh: "asisten1@gmail.com"); isi dokumen bebas.
     // Hanya diisi admin lewat Firebase Console (Console melewati rules).
-    // - Baca : hanya dokumen berisi email milik pengguna yang sedang login (get, bukan list),
-    //          jadi daftar lengkap tidak bisa diintip.
+    // - Baca : Asisten yang sudah terdaftar atau akun baru tanpa profil hanya dapat memeriksa
+    //          dokumen dengan email Auth sendiri (get, bukan list), jadi daftar lengkap tidak bisa diintip.
     // - Tulis: tidak boleh dari klien.
     match /allowedAssistants/{email} {
       allow get: if signedIn()
         && request.auth.token.email != null
-        && request.auth.token.email.lower() == email;
+        && request.auth.token.email.lower() == email
+        && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'asisten'
+        );
       allow list, write: if false;
     }
 
@@ -225,8 +233,9 @@ service cloud.firestore {
           )
         );
 
-      // Pengguna boleh mengubah NAMA miliknya sendiri (email, NIM, peran, kelasIds tidak boleh).
-      allow update: if signedIn()
+      // Asisten/Praktikan boleh mengubah NAMA sendiri; Aslab hanya memiliki akses baca profil.
+      // Email, NIM, peran, dan kelasIds tidak bisa diubah melalui jalur ini.
+      allow update: if hasOperationalRole()
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nama'])
         && request.resource.data.nama is string
@@ -240,7 +249,7 @@ service cloud.firestore {
     // Ruangan lab praktikum: labs/{kode} = { kode, nama, kapasitas }, kode AP, B, C, D (Lab A tidak ada).
     // Asisten hanya dapat memperbarui koordinat dan radius; dokumen tetap dibuat admin.
     match /labs/{kode} {
-      allow read: if signedIn();
+      allow read: if hasOperationalRole();
 
       allow update: if isAsisten()
         && request.resource.data.diff(resource.data).affectedKeys()
@@ -378,11 +387,11 @@ service cloud.firestore {
     // asistenId = pembuat sesi (tidak berubah). Jadwal wajib memakai lab + slot 2 jam dan memegang
     // satu dokumen labBookings yang ditulis pada batch yang sama.
     match /sessions/{sessionId} {
-      // Baca: semua pengguna yang login (Sprint 3, SRS-32). Dipakai tab Peta untuk menampilkan
+      // Baca: Asisten dan Praktikan yang login (Sprint 3, SRS-32). Dipakai tab Peta untuk menampilkan
       // praktikum yang sedang berlangsung / berikutnya di setiap lab, lintas kelas. Dokumen sesi
       // hanya berisi data jadwal; kode presensi ada di koleksi terpisah (sessionCodes) dan tetap
       // tertutup untuk praktikan.
-      allow read: if signedIn();
+      allow read: if hasOperationalRole();
 
       allow create: if isAsisten()
         && request.resource.data.keys().hasOnly([
@@ -609,7 +618,7 @@ service cloud.firestore {
       }
 
       allow read: if signedIn() && (
-        resource.data.userId == request.auth.uid
+        (isPraktikan() && resource.data.userId == request.auth.uid)
         || isPengampuKelas(resource.data.kelasId)
       );
 
@@ -665,11 +674,11 @@ service cloud.firestore {
 
     // --- pushTokens -----------------------
     // Token push notifikasi per pengguna: pushTokens/{uid} = { token, platform, diperbaruiPada }.
-    // - Tulis (create/update): hanya pemilik uid sendiri, dengan field yang valid.
+    // - Tulis (create/update): Asisten/Praktikan hanya untuk UID sendiri, dengan field yang valid.
     // - Baca : semua asisten yang login (untuk mengambil token saat mengirim notifikasi dari klien).
     // - Hapus : tidak diizinkan dari klien.
     match /pushTokens/{uid} {
-      allow create, update: if signedIn()
+      allow create, update: if hasOperationalRole()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['token', 'platform', 'diperbaruiPada'])
         && request.resource.data.keys().hasAll(['token', 'platform', 'diperbaruiPada'])
@@ -689,11 +698,11 @@ service cloud.firestore {
     // Kotak masuk riwayat notifikasi per pengguna agar notifikasi yang masuk bisa dilihat & diklik.
     // Notifikasi biasa otomatis dihapus setelah 3 hari; notifikasi penting dari asisten tetap disimpan.
     match /users/{uid}/notifications/{notifId} {
-      // Hanya pemilik akun yang bisa membaca riwayat notifikasinya sendiri.
-      allow read: if signedIn() && request.auth.uid == uid;
+      // Asisten/Praktikan hanya dapat membaca riwayat notifikasinya sendiri.
+      allow read: if hasOperationalRole() && request.auth.uid == uid;
 
-      // Asisten (saat kirim notif sesi/jadwal/izin) atau pemilik sendiri boleh menambah notifikasi.
-      allow create: if (isAsisten() || (signedIn() && request.auth.uid == uid))
+      // Asisten (saat kirim notif sesi/jadwal/izin) atau pemilik Asisten/Praktikan boleh menambah notifikasi.
+      allow create: if (isAsisten() || (hasOperationalRole() && request.auth.uid == uid))
         && request.resource.data.keys().hasOnly(['judul', 'isi', 'data', 'dibaca', 'penting', 'dibuatPada'])
         && request.resource.data.keys().hasAll(['judul', 'isi', 'dibaca', 'dibuatPada'])
         && request.resource.data.judul is string
@@ -702,15 +711,15 @@ service cloud.firestore {
         && (!('penting' in request.resource.data) || request.resource.data.penting is bool)
         && request.resource.data.dibuatPada == request.time;
 
-      // Pemilik akun hanya boleh mengubah status `dibaca` menjadi true.
-      allow update: if signedIn()
+      // Pemilik Asisten/Praktikan hanya boleh mengubah status `dibaca` menjadi true.
+      allow update: if hasOperationalRole()
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dibaca'])
         && request.resource.data.dibaca == true;
 
-      // Penghapusan otomatis hanya diizinkan oleh pemilik untuk notifikasi biasa (>= 3 hari).
+      // Penghapusan otomatis hanya diizinkan oleh pemilik Asisten/Praktikan untuk notifikasi biasa (>= 3 hari).
       // Notifikasi penting dari asisten (`penting == true`) dilindungi dari penghapusan.
-      allow delete: if signedIn()
+      allow delete: if hasOperationalRole()
         && request.auth.uid == uid
         && resource.data.get('penting', false) == false
         && request.time >= resource.data.dibuatPada + duration.value(3, 'd');

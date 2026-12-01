@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 
 import type { Role } from '../lib/constants';
 import { useAuth } from '../context/AuthContext';
+import ErrorState from '../components/ErrorState';
 import AuthLoadingGate from './AuthLoadingGate';
 
 export default function RoleGuard({ role, children }: { role?: Role; children: ReactNode }) {
@@ -15,7 +16,15 @@ export default function RoleGuard({ role, children }: { role?: Role; children: R
   if (state.status === 'unauthenticated') return <Redirect href="/login" />;
 
   if (role && state.profile.role !== role) {
-    return <Redirect href={state.profile.role === 'asisten' ? '/asisten/home' : '/praktikan/home'} />;
+    if (state.profile.role === 'asisten') {
+      return <Redirect href="/asisten/home" />;
+    }
+    if (state.profile.role === 'praktikan') {
+      return <Redirect href="/praktikan/home" />;
+    }
+    return (
+      <ErrorState message="Fitur untuk peran Aslab belum tersedia atau tidak dapat diakses dari halaman ini." />
+    );
   }
 
   return <>{children}</>;

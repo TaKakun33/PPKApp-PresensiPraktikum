@@ -18,10 +18,11 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Role } from '../lib/constants';
+import type { PublicRegisterRole } from '../lib/constants';
 import { colors, isDark } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useScrollKeFieldFokus } from '../hooks/useScrollKeFieldFokus';
+import AuthLoadingGate from '../navigation/AuthLoadingGate';
 import {
   PASSWORD_MIN,
   getAuthErrorMessage,
@@ -33,7 +34,7 @@ import {
 
 export default function RegisterScreen() {
   const { register, state } = useAuth();
-  const [role, setRole] = useState<Role>('praktikan');
+  const [role, setRole] = useState<PublicRegisterRole>('praktikan');
   const [nama, setNama] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -53,7 +54,9 @@ export default function RegisterScreen() {
 
   // Sudah login (termasuk setelah registrasi berhasil) -> arahkan ke layar sesuai peran.
   if (state.status === 'authenticated') {
-    return <Redirect href={state.profile.role === 'asisten' ? '/asisten/home' : '/praktikan/home'} />;
+    if (state.profile.role === 'asisten') return <Redirect href="/asisten/home" />;
+    if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
+    return <AuthLoadingGate message="Profil Aslab dikenali. Antarmuka Aslab belum tersedia pada tahap ini." />;
   }
 
   const clearField = (field: RegisterField) => {
@@ -61,7 +64,7 @@ export default function RegisterScreen() {
     setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
   };
 
-  const pilihPeran = (r: Role) => {
+  const pilihPeran = (r: PublicRegisterRole) => {
     setRole(r);
     setFormError('');
     setFieldErrors((prev) => (prev.nim ? { ...prev, nim: undefined } : prev));
