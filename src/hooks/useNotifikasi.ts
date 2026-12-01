@@ -50,15 +50,21 @@ function ekstrakNotif(
 export function useNotifikasi(
   profile: Profile | null,
   onNotifMasuk?: (payload: IncomingNotifPayload) => void,
+  onIzinSelesai?: () => void,
 ): void {
   // Ref untuk cleanup listener agar tidak memory leak.
   const listenerForegroundRef = useRef<Notifications.EventSubscription | null>(null);
   const listenerResponseRef = useRef<Notifications.EventSubscription | null>(null);
   const onNotifMasukRef = useRef(onNotifMasuk);
+  const onIzinSelesaiRef = useRef(onIzinSelesai);
 
   useEffect(() => {
     onNotifMasukRef.current = onNotifMasuk;
   }, [onNotifMasuk]);
+
+  useEffect(() => {
+    onIzinSelesaiRef.current = onIzinSelesai;
+  }, [onIzinSelesai]);
 
   useEffect(() => {
     // Tidak ada user yang login: tidak perlu mendaftar atau memasang listener.
@@ -68,9 +74,13 @@ export function useNotifikasi(
       return;
     }
 
-    // SRS-34: Daftarkan token saat user login.
-    // Error sudah ditangani di dalam fungsi (tidak perlu catch di sini).
-    daftarkanPushToken(profile.id);
+    let aktif = true;
+
+    // SRS-34: Daftarkan token saat user login, lalu kabari provider setelah cek izin selesai
+    // agar sinkronisasi pengingat jadwal lokal tidak terlewat pada login pertama.
+    void daftarkanPushToken(profile.id, profile.email).finally(() => {
+      if (aktif) onIzinSelesaiRef.current?.();
+    });
 
     // SRS-36: Tangani notifikasi yang masuk saat app di foreground.
     // setNotificationHandler di notificationService.ts sudah mengurus tampilannya.
@@ -91,11 +101,12 @@ export function useNotifikasi(
     );
 
     return () => {
+      aktif = false;
       // Cleanup saat logout atau profile berubah.
       listenerForegroundRef.current?.remove();
       listenerResponseRef.current?.remove();
     };
-    // Re-run hanya jika user ganti (id) atau role berubah.
+    // Re-run hanya jika user ganti (id/email) atau role berubah.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.id, profile?.role]);
+  }, [profile?.id, profile?.email, profile?.role]);
 }

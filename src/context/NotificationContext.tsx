@@ -8,21 +8,26 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 
 import { useAuth } from './AuthContext';
 import { useNotifikasi, type IncomingNotifPayload } from '../hooks/useNotifikasi';
+import type { Session } from '../lib/types';
 import {
   apakahNotifKedaluwarsa,
+  batalkanSemuaPengingatSesi,
   hapusNotifikasiKedaluwarsa,
   navigasiDariNotif,
+  sinkronkanPengingatSesi,
   subscribeNotifikasi,
   tandaiNotifikasiDibaca,
   tandaiSemuaNotifikasiDibaca,
   type NotifItem,
 } from '../services/notificationService';
+import { subscribeSessions } from '../services/sessionService';
 
 type NotificationContextValue = {
   notifications: NotifItem[];
@@ -37,6 +42,7 @@ const NotificationContext = createContext<NotificationContextValue | undefined>(
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { profile } = useAuth();
   const activeUid = profile?.id ?? null;
+  const activeRole = profile?.role ?? null;
 
   const [firestoreState, setFirestoreState] = useState<{
     uid: string | null;
@@ -83,8 +89,48 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     [activeUid],
   );
 
+  // Simpan daftar sesi praktikan terakhir agar bisa langsung disinkronkan ulang setelah izin diberikan.
+  const sesiPraktikanRef = useRef<Session[] | null>(null);
+
+  const handleIzinSelesai = useCallback(() => {
+    if (activeUid && activeRole === 'praktikan' && sesiPraktikanRef.current) {
+      void sinkronkanPengingatSesi(activeUid, sesiPraktikanRef.current);
+    }
+  }, [activeUid, activeRole]);
+
   // Pasang pendaftaran token & listener expo-notifications.
-  useNotifikasi(profile, handleNotifMasuk);
+  useNotifikasi(profile, handleNotifMasuk, handleIzinSelesai);
+
+  // Sinkronkan pengingat jadwal lokal (H-1 & 30 menit sebelum mulai) secara real-time untuk praktikan.
+  // Saat logout atau login sebagai asisten, bersihkan semua pengingat praktikan sebelumnya di perangkat.
+  const kelasIdsKey = useMemo(
+    () => (profile?.kelasIds ?? []).join(','),
+    [profile?.kelasIds],
+  );
+  useEffect(() => {
+    if (!profile || profile.role !== 'praktikan') {
+      sesiPraktikanRef.current = null;
+      void batalkanSemuaPengingatSesi();
+      return;
+    }
+
+    const unsub = subscribeSessions(
+      profile,
+      (sessions) => {
+        sesiPraktikanRef.current = sessions;
+        void sinkronkanPengingatSesi(profile.id, sessions);
+      },
+      (err) => {
+        console.warn('[Notifikasi] Gagal memuat sesi untuk pengingat jadwal:', err);
+      },
+    );
+
+    return () => {
+      unsub();
+    };
+    // Re-subscribe hanya jika akun, peran, atau daftar kelas praktikan berubah.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.id, profile?.role, kelasIdsKey]);
 
   // Berlangganan kotak masuk Firestore saat user login.
   useEffect(() => {
