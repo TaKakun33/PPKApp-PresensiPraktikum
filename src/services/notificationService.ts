@@ -435,7 +435,8 @@ export async function hapusNotifikasiKedaluwarsa(uid: string, notifIds: string[]
 //   - 30 menit sebelum sesi mulai
 // Disinkronkan ulang secara idempotent setiap daftar sesi berubah (dibuat/diubah/dibuka/dihapus).
 
-const CHANNEL_PENGINGAT_ID = 'pengingat-jadwal';
+// v2: channel Android tidak bisa diubah setelah dibuat, jadi ID diganti agar pengaturan suara baru berlaku.
+const CHANNEL_PENGINGAT_ID = 'pengingat-jadwal-v2';
 const PREFIX_PENGINGAT_SESI = 'pengingat-sesi:';
 const MAKS_PENGINGAT_TERJADWAL = 40; // Batas aman di bawah limit 64 notifikasi terjadwal iOS.
 const PENGINGAT_H1_MS = 24 * 60 * 60 * 1000;
@@ -464,7 +465,8 @@ async function pastikanChannelPengingat(): Promise<void> {
   await Notifications.setNotificationChannelAsync(CHANNEL_PENGINGAT_ID, {
     name: 'Pengingat Jadwal Praktikum',
     importance: AndroidImportance.HIGH,
-    sound: 'default',
+    // Tanpa properti `sound` => memakai suara notifikasi bawaan sistem.
+    // (String 'default' dianggap nama file suara kustom oleh expo-notifications.)
     vibrationPattern: [0, 250, 250, 250],
   });
   channelPengingatSiap = true;
@@ -573,7 +575,7 @@ export function sinkronkanPengingatSesi(uid: string, sessions: Session[]): Promi
             title: target.judul,
             body: target.isi,
             data: target.data,
-            sound: 'default',
+            sound: true, // suara bawaan sistem
           },
           trigger,
         });
