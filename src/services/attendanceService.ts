@@ -32,6 +32,7 @@ import { db } from "../lib/firebase";
 import type { Session } from "../lib/types";
 import { buatKodePresensi, kodePresensiValid, normalisasiKode } from "../utils/kodePresensi";
 import { waktuWib } from "./jadwalService";
+import { evaluateAndCreateLateFee, type LateFeeEvaluationResult } from "./lateFeeService";
 import { getErrorCode, isTimeoutError, withTimeout } from "./serviceUtils";
 
 export type CheckInUser = {
@@ -43,7 +44,7 @@ export type CheckInUser = {
 };
 
 export type CheckInResult =
-  | { ok: true }
+  | { ok: true; lateFee?: LateFeeEvaluationResult }
   | { ok: false; message: string };
 
 const CHECKIN_TIMEOUT_MS = 12000;
@@ -149,7 +150,11 @@ export async function checkIn(
       CHECKIN_TIMEOUT_MS
     );
 
-    return { ok: true };
+    const lateFee = await evaluateAndCreateLateFee({ sessionId, userId: uid }).catch(
+      () => undefined,
+    );
+
+    return { ok: true, lateFee };
   } catch (error: any) {
     const msg = error?.message || "";
     if (msg.includes("SESI_NOT_FOUND")) {
@@ -315,7 +320,12 @@ export async function checkInManual(
       }),
       CHECKIN_TIMEOUT_MS
     );
-    return { ok: true };
+    const lateFee = await evaluateAndCreateLateFee({
+      sessionId: session.id,
+      userId: praktikan.id,
+    }).catch(() => undefined);
+
+    return { ok: true, lateFee };
   } catch (error: any) {
     if ((error?.message || "").includes("IZIN_DITERIMA")) {
       return {

@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { STATUS_SESI } from '../lib/constants';
 import type { Session } from '../lib/types';
@@ -151,7 +151,9 @@ export default function ManageSessionScreen() {
   const loadError = currentSessionState?.error ?? null;
 
   // Satu asisten hanya boleh membuka satu sesi sekaligus: sesi lain terkunci selama ada yang dibuka.
-  const sesiDibuka = sessions.find((session) => session.status === STATUS_SESI.DIBUKA) ?? null;
+  // Sesi yang lupa ditutup (> 1 jam lewat) tidak ikut mengunci dan akan ditutup otomatis.
+  const sesiDibuka =
+    sessions.find((session) => session.status === STATUS_SESI.DIBUKA && !sesiLupaDitutup(session)) ?? null;
 
   const pendingSession = pendingAction
     ? sessions.find((session) => session.id === pendingAction.sessionId)
@@ -232,95 +234,117 @@ export default function ManageSessionScreen() {
     );
   }
 
-  const renderKartuSesi = (session: Session, onLayout?: (event: LayoutChangeEvent) => void) => (
-    <View style={styles.card} key={session.id} onLayout={onLayout}>
-      <View style={styles.cardHeader}>
-        <View style={styles.sessionInfo}>
-          <Text style={styles.sessionTitle} numberOfLines={1}>
-            {session.praktikum}
-          </Text>
-          <Text style={styles.moduleTitle} numberOfLines={1}>
-            {labelKelas(session.kelasId)}
-          </Text>
-        </View>
-        <StatusBadge status={session.status} />
-      </View>
+  const renderKartuSesi = (session: Session, onLayout?: (event: LayoutChangeEvent) => void) => {
+    const lupaDitutup = sesiLupaDitutup(session);
+    const sudahDitutup = session.status === STATUS_SESI.DITUTUP || lupaDitutup;
 
-      <View style={styles.detailsInline}>
-        <View style={styles.detailRowInline}>
-          <Ionicons name="calendar-outline" size={13.5} color={colors.textSecondary} />
-          <Text style={styles.detailTextInline} numberOfLines={1}>
-            {session.tanggal} · {session.waktuMulai} - {session.waktuSelesai}
-          </Text>
-        </View>
-        <View style={styles.detailRowInline}>
-          <Ionicons name="location-outline" size={13.5} color={colors.textSecondary} />
-          <Text style={styles.detailTextInline} numberOfLines={1}>
-            {session.ruangan}
-          </Text>
-        </View>
-      </View>
-
-      {session.status === STATUS_SESI.BELUM ? (
-        alasanTidakBisaDibuka(session) && sudahLewat(session) ? (
-          <View style={styles.cardFooter}>
-            <Text style={styles.lockHint} numberOfLines={2}>
-              {alasanTidakBisaDibuka(session)}
-            </Text>
-            <PrimaryButton
-              label="Ubah jadwal"
-              size="sm"
-              style={styles.compactButton}
-              onPress={() => router.push({ pathname: '/session-form', params: { id: session.id } })}
-              disabled={submitting}
-              accessibilityLabel={`Ubah jadwal sesi ${session.praktikum}`}
-            />
-          </View>
-        ) : (
-          <View style={styles.cardFooter}>
-            {sesiDibuka ? (
-              <Text style={styles.lockHint} numberOfLines={2}>
-                Tutup sesi {sesiDibuka.praktikum} ({labelKelas(sesiDibuka.kelasId)}) terlebih dahulu.
+    return (
+      <View style={styles.card} key={session.id} onLayout={onLayout}>
+        <Pressable
+          onPress={() => router.push(`/session/${session.id}`)}
+          style={({ pressed }) => [styles.cardTopTap, pressed && styles.cardTopPressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`Lihat detail sesi ${session.praktikum}`}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.sessionInfo}>
+              <Text style={styles.sessionTitle} numberOfLines={1}>
+                {session.praktikum}
               </Text>
-            ) : alasanTidakBisaDibuka(session) ? (
+              <Text style={styles.moduleTitle} numberOfLines={1}>
+                {labelKelas(session.kelasId)}
+              </Text>
+            </View>
+            <StatusBadge status={lupaDitutup ? STATUS_SESI.DITUTUP : session.status} />
+          </View>
+
+          <View style={styles.detailsInline}>
+            <View style={styles.detailRowInline}>
+              <Ionicons name="calendar-outline" size={13.5} color={colors.textSecondary} />
+              <Text style={styles.detailTextInline} numberOfLines={1}>
+                {session.tanggal} · {session.waktuMulai} - {session.waktuSelesai}
+              </Text>
+            </View>
+            <View style={styles.detailRowInline}>
+              <Ionicons name="location-outline" size={13.5} color={colors.textSecondary} />
+              <Text style={styles.detailTextInline} numberOfLines={1}>
+                {session.ruangan}
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+
+        {session.status === STATUS_SESI.BELUM ? (
+          alasanTidakBisaDibuka(session) && sudahLewat(session) ? (
+            <View style={styles.cardFooter}>
               <Text style={styles.lockHint} numberOfLines={2}>
                 {alasanTidakBisaDibuka(session)}
               </Text>
-            ) : null}
-            {/* Tombol tetap tampil, tetapi nonaktif selama belum waktunya / ada sesi lain yang dibuka. */}
+              <PrimaryButton
+                label="Ubah jadwal"
+                size="sm"
+                style={styles.compactButton}
+                onPress={() => router.push({ pathname: '/session-form', params: { id: session.id } })}
+                disabled={submitting}
+                accessibilityLabel={`Ubah jadwal sesi ${session.praktikum}`}
+              />
+            </View>
+          ) : (
+            <View style={styles.cardFooter}>
+              {sesiDibuka ? (
+                <Text style={styles.lockHint} numberOfLines={2}>
+                  Tutup sesi {sesiDibuka.praktikum} ({labelKelas(sesiDibuka.kelasId)}) terlebih dahulu.
+                </Text>
+              ) : alasanTidakBisaDibuka(session) ? (
+                <Text style={styles.lockHint} numberOfLines={2}>
+                  {alasanTidakBisaDibuka(session)}
+                </Text>
+              ) : null}
+              {/* Tombol tetap tampil, tetapi nonaktif selama belum waktunya / ada sesi lain yang dibuka. */}
+              <PrimaryButton
+                label="Buka sesi"
+                size="sm"
+                style={styles.compactButton}
+                onPress={() => requestAction(session.id, 'open')}
+                disabled={submitting || sesiDibuka !== null || alasanTidakBisaDibuka(session) !== null}
+                accessibilityLabel={`Buka sesi ${session.praktikum}`}
+              />
+            </View>
+          )
+        ) : session.status === STATUS_SESI.DIBUKA && !lupaDitutup ? (
+          <View style={styles.actionRow}>
             <PrimaryButton
-              label="Buka sesi"
+              label="Presensi"
               size="sm"
-              style={styles.compactButton}
-              onPress={() => requestAction(session.id, 'open')}
-              disabled={submitting || sesiDibuka !== null || alasanTidakBisaDibuka(session) !== null}
-              accessibilityLabel={`Buka sesi ${session.praktikum}`}
+              onPress={() => router.push({ pathname: '/presensi-manual', params: { sessionId: session.id } })}
+              disabled={submitting}
+              accessibilityLabel={`Presensi sesi ${session.praktikum}`}
+              style={[styles.actionButton, styles.compactButton]}
+            />
+            <PrimaryButton
+              label="Tutup sesi"
+              size="sm"
+              variant="secondary"
+              onPress={() => requestAction(session.id, 'close')}
+              disabled={submitting}
+              accessibilityLabel={`Tutup sesi ${session.praktikum}`}
+              style={[styles.actionButton, styles.compactButton]}
             />
           </View>
-        )
-      ) : session.status === STATUS_SESI.DIBUKA ? (
-        <View style={styles.actionRow}>
+        ) : sudahDitutup ? (
           <PrimaryButton
-            label="Presensi"
-            size="sm"
-            onPress={() => router.push({ pathname: '/presensi-manual', params: { sessionId: session.id } })}
-            disabled={submitting}
-            accessibilityLabel={`Presensi sesi ${session.praktikum}`}
-            style={[styles.actionButton, styles.compactButton]}
-          />
-          <PrimaryButton
-            label="Tutup sesi"
+            label="Lihat rekap"
             size="sm"
             variant="secondary"
-            onPress={() => requestAction(session.id, 'close')}
+            onPress={() => router.push({ pathname: '/asisten/rekap', params: { sessionId: session.id } })}
             disabled={submitting}
-            accessibilityLabel={`Tutup sesi ${session.praktikum}`}
-            style={[styles.actionButton, styles.compactButton]}
+            accessibilityLabel={`Lihat rekap sesi ${session.praktikum}`}
+            style={styles.compactButton}
           />
-        </View>
-      ) : null}
-    </View>
-  );
+        ) : null}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.screen}>
@@ -362,11 +386,19 @@ export default function ManageSessionScreen() {
           isLoading ? (
             <LoadingState message="Memuat sesi aktif..." />
           ) : (
-            <EmptyState
-              icon="calendar-outline"
-              title="Belum ada sesi yang ditugaskan"
-              message="Sesi praktikum yang ditugaskan kepadamu akan muncul di sini."
-            />
+            <View style={styles.emptyWrap}>
+              <EmptyState
+                icon="calendar-outline"
+                title="Belum ada sesi yang ditugaskan"
+                message="Sesi praktikum dari kelas yang kamu ampu akan muncul di sini."
+              />
+              <PrimaryButton
+                label="Tambah Sesi"
+                icon="add"
+                onPress={() => router.push('/session-form')}
+                style={styles.emptyButton}
+              />
+            </View>
           )
         ) : (
           kelompok.map((section) => {
@@ -463,12 +495,16 @@ const styles = StyleSheet.create({
   card: {
     paddingVertical: 9,
     paddingHorizontal: 13,
-    gap: 5,
+    gap: 6,
     backgroundColor: colors.card,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
   },
+  cardTopTap: { gap: 5 },
+  cardTopPressed: { opacity: 0.8 },
+  emptyWrap: { gap: 12, paddingTop: 12 },
+  emptyButton: { alignSelf: 'center', minWidth: 180 },
   cardHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   sessionInfo: { flex: 1, gap: 1 },
   sessionTitle: { fontSize: 14, lineHeight: 18, fontFamily: font.bold, color: colors.text },

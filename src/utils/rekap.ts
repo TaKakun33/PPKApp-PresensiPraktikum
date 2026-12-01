@@ -2,6 +2,12 @@
 import { STATUS_IZIN } from '../lib/constants';
 import type { Attendance, LeaveRequest, Profile, Session } from '../lib/types';
 import { waktuWib } from '../services/jadwalService';
+import {
+  calculateLateness,
+  DEFAULT_GRACE_PERIOD_MINUTES,
+  type LateFeeInvoice,
+  type LateFeeStatus,
+} from '../services/lateFeeService';
 import { formatTanggalJam } from './format';
 
 export function toDateFromValue(value: unknown): Date | null {
@@ -49,6 +55,13 @@ export type RekapRow = {
   manual: boolean;
   /** Dokumen izin ajuan praktikan di sesi ini (status apa pun), atau null. */
   leave: LeaveRequest | null;
+  /** True jika waktu hadir melampaui waktu mulai sesi + grace period (dan tidak berizin diterima). */
+  terlambat: boolean;
+  /** Selisih menit melewati waktu mulai sesi saat terlambat. */
+  telatMenit: number;
+  /** Status invoice denda dari koleksi `lateFees` jika tersedia. */
+  dendaStatus: LateFeeStatus | null;
+  dendaNominal: number | null;
 };
 
 export const REKAP_LABEL: Record<RekapStatus, string> = {
@@ -67,7 +80,48 @@ export function waktuSesiLewat(session: Session | null, now: number): boolean {
   const jam = /^(\d{1,2}):(\d{2})$/.exec((session.waktuSelesai ?? '').replace('.', ':'));
   if (!tgl || !jam) return false;
   const akhir = waktuWib(session.tanggal, `${jam[1]}:${jam[2]}`);
-  return now > akhir;
+  return now >= akhir;
+}
+
+export type BuildRekapOptions = {
+  session?: Pick<Session, 'tanggal' | 'waktuMulai'> | null;
+  gracePeriodMinutes?: number;
+  lateFees?: LateFeeInvoice[];
+};
+
+function hitungInfoTelat(
+  att: Attendance | undefined,
+  izinDiterima: boolean,
+  invoice: LateFeeInvoice | undefined,
+  options?: BuildRekapOptions,
+): { terlambat: boolean; telatMenit: number; dendaStatus: LateFeeStatus | null; dendaNominal: number | null } {
+  if (izinDiterima || !att) {
+    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null };
+  }
+  if (invoice) {
+    return {
+      terlambat: true,
+      telatMenit: invoice.lateMinutes,
+      dendaStatus: invoice.status,
+      dendaNominal: invoice.amount,
+    };
+  }
+  const sesi = options?.session;
+  if (!sesi?.tanggal || !sesi?.waktuMulai) {
+    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null };
+  }
+  const calc = calculateLateness({
+    tanggal: sesi.tanggal,
+    waktuMulai: sesi.waktuMulai,
+    attendedAt: att.waktuHadir,
+    gracePeriodMinutes: options?.gracePeriodMinutes ?? DEFAULT_GRACE_PERIOD_MINUTES,
+  });
+  return {
+    terlambat: calc.valid && calc.isLate,
+    telatMenit: calc.valid && calc.isLate ? calc.lateMinutes : 0,
+    dendaStatus: null,
+    dendaNominal: null,
+  };
 }
 
 /**
@@ -81,10 +135,12 @@ export function buildRekap(
   peserta: Profile[],
   attendances: Attendance[],
   izinSesi: LeaveRequest[],
-  sesiSelesai: boolean
+  sesiSelesai: boolean,
+  options?: BuildRekapOptions,
 ): RekapRow[] {
   const hadirByUser = new Map(attendances.map((a) => [a.userId, a]));
   const izinByUser = new Map(izinSesi.map((l) => [l.userId, l]));
+  const invoiceByUser = new Map((options?.lateFees ?? []).map((inv) => [inv.userId, inv]));
   const rows = new Map<string, RekapRow>();
 
   for (const p of peserta) {
@@ -92,30 +148,36 @@ export function buildRekap(
     const leave = izinByUser.get(p.id) ?? null;
     const waktu = att ? toDateFromValue(att.waktuHadir) : null;
     const izinDiterima = leave?.status === STATUS_IZIN.DITERIMA;
+    const infoTelat = hitungInfoTelat(att, izinDiterima, invoiceByUser.get(p.id), options);
     rows.set(p.id, {
       key: p.id,
       nama: p.nama,
       nim: p.nim ?? '',
       status: att ? 'hadir' : izinDiterima ? 'izin' : sesiSelesai ? 'tidak' : 'belum',
-      waktuTampil: att ? normalizeTimestamp(att.waktuHadir) : '—',
+      waktuTampil: att ? (att.waktuHadir == null ? 'Menunggu sinkronisasi...' : normalizeTimestamp(att.waktuHadir)) : '—',
       waktuMs: waktu?.getTime() ?? Number.MAX_SAFE_INTEGER,
       manual: att?.manual === true,
       leave,
+      ...infoTelat,
     });
   }
 
   for (const att of attendances) {
     if (rows.has(att.userId)) continue;
+    const leave = izinByUser.get(att.userId) ?? null;
+    const izinDiterima = leave?.status === STATUS_IZIN.DITERIMA;
     const waktu = toDateFromValue(att.waktuHadir);
+    const infoTelat = hitungInfoTelat(att, izinDiterima, invoiceByUser.get(att.userId), options);
     rows.set(att.userId, {
       key: att.userId,
       nama: att.nama || '(tanpa nama)',
       nim: att.nim ?? '',
       status: 'hadir',
-      waktuTampil: normalizeTimestamp(att.waktuHadir),
+      waktuTampil: att.waktuHadir == null ? 'Menunggu sinkronisasi...' : normalizeTimestamp(att.waktuHadir),
       waktuMs: waktu?.getTime() ?? Number.MAX_SAFE_INTEGER,
       manual: att.manual === true,
-      leave: izinByUser.get(att.userId) ?? null,
+      leave,
+      ...infoTelat,
     });
   }
 

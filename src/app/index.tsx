@@ -1,5 +1,5 @@
 // FILE MILIK PM — gate utama: cek auth → redirect ke layar yang tepat.
-// Belum login → /login | login sebagai praktikan → /praktikan/home | asisten → /asisten/home
+// Belum login → /login | praktikan → /praktikan/home | asisten → /asisten/home | aslab → /aslab/dashboard
 import { Redirect } from 'expo-router';
 
 import { useAuth } from '../context/AuthContext';
@@ -14,5 +14,7 @@ export default function IndexScreen() {
   const role = state.profile.role;
   if (role === 'asisten') return <Redirect href="/asisten/home" />;
   if (role === 'praktikan') return <Redirect href="/praktikan/home" />;
-  return <AuthLoadingGate message="Profil Aslab dikenali. Antarmuka Aslab belum tersedia pada tahap ini." />;
+  if (role === 'aslab') return <Redirect href="/aslab/dashboard" />;
+
+  return <AuthLoadingGate message="Role profil tidak dikenali." />;
 }
