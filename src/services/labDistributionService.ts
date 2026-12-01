@@ -7,7 +7,8 @@
 // ALUR BACKEND (disepakati dengan PM), berlaku untuk ketiga endpoint:
 //   1. Aslab mengunggah Excel; aplikasi mem-parsing & memvalidasi awal, lalu mengirim baris yang diterima.
 //   2. Backend memverifikasi ID token dan memastikan role pemanggil = aslab.
-//   3. Backend memeriksa Aslab tersebut berwenang mengelola lab/kelas yang dituju (per baris).
+//   3. Backend memeriksa wewenang Aslab atas kelas yang dituju. Keputusan tim: Aslab = super admin,
+//      berwenang atas SEMUA kelas (lihat functions/src/wewenang.ts).
 //   4. Backend membuat akun Firebase Authentication (khusus /bulkImportPraktikan).
 //   5. Backend membuat/memperbarui profil & keanggotaan di Firestore.
 //

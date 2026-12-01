@@ -26,16 +26,13 @@ export async function verifikasiAslab(header: string | undefined): Promise<strin
 }
 
 /**
- * Langkah 3: apakah Aslab `uid` berwenang mengelola kelas-kelas ini?
- * Mengembalikan Set kelasId yang BOLEH dikelola.
+ * Langkah 3: kelas mana saja yang boleh dikelola Aslab `uid`.
  *
- * TODO(SRS-37/38, sepakati dengan PM & Akmal): model data cakupan Aslab belum ada di Firestore.
- * Usulan yang dibahas: `users/{uid}.labIds` ATAU `labs/{labId}.aslabIds`, lalu hubungkan kelas ke lab.
- * Sampai disepakati, fungsi ini FAIL-CLOSED (menolak semua) di produksi supaya tidak ada Aslab
- * yang bisa mengelola kelas di luar wewenangnya. Di emulator semua kelas diizinkan agar alur bisa dites.
+ * Keputusan tim: Aslab berperan seperti super admin dan berwenang atas SEMUA kelas. Pemanggil
+ * fungsi ini sudah lolos verifikasiAslab (role = aslab), jadi semua kelas dikembalikan.
+ * Kalau nanti cakupan Aslab dibatasi per lab/kelas, cukup ubah fungsi ini; pemanggilnya tetap.
  */
 export async function kelasYangBerwenang(uid: string, kelasIds: string[]): Promise<Set<string>> {
   void uid;
-  if (process.env.FUNCTIONS_EMULATOR === 'true') return new Set(kelasIds);
-  return new Set();
+  return new Set(kelasIds);
 }
