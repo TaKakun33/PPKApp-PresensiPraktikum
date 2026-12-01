@@ -27,14 +27,14 @@ import {
 } from '@react-native-firebase/firestore';
 
 import { auth, db } from '../lib/firebase';
-import type { Role } from '../lib/constants';
+import type { PublicRegisterRole } from '../lib/constants';
 import type { Profile } from '../lib/types';
 import { createAppError, getErrorCode, getFriendlyError, withTimeout } from './serviceUtils';
 
 // ─── validasi ─────────────────────────────────────────────────────────────────
 
 export type RegisterInput = {
-  role: Role;
+  role: PublicRegisterRole;
   nama: string;
   email: string;
   password: string;
@@ -205,6 +205,9 @@ export async function registerUser(input: RegisterInput): Promise<void> {
   const errors = validateRegisterInput(input);
   if (Object.keys(errors).length > 0) {
     throw createAppError('app/invalid-input', 'Data pendaftaran belum valid.');
+  }
+  if (input.role !== 'asisten' && input.role !== 'praktikan') {
+    throw createAppError('app/invalid-input', 'Peran ini tidak tersedia untuk registrasi publik.');
   }
 
   const email = input.email.trim();

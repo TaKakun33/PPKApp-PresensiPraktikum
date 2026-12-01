@@ -12,5 +12,7 @@ export default function IndexScreen() {
   if (state.status === 'unauthenticated') return <Redirect href="/login" />;
 
   const role = state.profile.role;
-  return <Redirect href={role === 'asisten' ? '/asisten/home' : '/praktikan/home'} />;
+  if (role === 'asisten') return <Redirect href="/asisten/home" />;
+  if (role === 'praktikan') return <Redirect href="/praktikan/home" />;
+  return <AuthLoadingGate message="Profil Aslab dikenali. Antarmuka Aslab belum tersedia pada tahap ini." />;
 }

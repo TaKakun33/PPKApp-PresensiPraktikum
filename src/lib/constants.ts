@@ -12,7 +12,8 @@ export const STATUS_IZIN = {
 
 export type StatusSesi = (typeof STATUS_SESI)[keyof typeof STATUS_SESI];
 export type StatusIzin = (typeof STATUS_IZIN)[keyof typeof STATUS_IZIN];
-export type Role = "asisten" | "praktikan";
+export type Role = "aslab" | "asisten" | "praktikan";
+export type PublicRegisterRole = "asisten" | "praktikan";
 
 // Status disimpan sebagai kode; tampilkan ke pengguna lewat STATUS_LABEL.
 export const STATUS_LABEL: Record<StatusSesi, string> = {

@@ -68,6 +68,14 @@ function describePresence(
   hadir: Hadir,
   jumlahHadir: number | null,
 ): Presence {
+  if (role === 'aslab') {
+    return {
+      icon: 'information-circle-outline',
+      tone: 'neutral',
+      title: 'Sesi tidak tersedia',
+      message: 'Akses sesi belum tersedia untuk peran Aslab.',
+    };
+  }
   if (!milikSaya) {
     return {
       icon: 'information-circle-outline',
@@ -168,13 +176,13 @@ export default function SessionDetailScreen() {
 
   // Listener utama: setiap perubahan dokumen sesi langsung tampil.
   useEffect(() => {
-    if (!id) return;
+    if (!id || (role !== 'asisten' && role !== 'praktikan')) return;
     return subscribeSession(
       id,
       (session) => setMuat({ status: 'ok', session }),
       (e) => setMuat({ status: 'error', message: pesanFirestore(e, 'Gagal memuat detail sesi.') }),
     );
-  }, [id, retryKey]);
+  }, [id, retryKey, role]);
 
   const session = muat.status === 'ok' ? muat.session : null;
   const kelasId = session?.kelasId;
@@ -184,9 +192,9 @@ export default function SessionDetailScreen() {
   const pengampu = role === 'asisten' && !!uid && pengampuIds.includes(uid);
 
   useEffect(() => {
-    if (!kelasId) return;
+    if (!kelasId || (role !== 'asisten' && role !== 'praktikan')) return;
     return subscribeClass(kelasId, setKelas, () => setKelas(null));
-  }, [kelasId]);
+  }, [kelasId, role]);
 
   // Nama semua asisten pengampu dibaca sekali (mis. "Budi & Sari").
   useEffect(() => {
@@ -228,6 +236,15 @@ export default function SessionDetailScreen() {
 
   const kembali = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
+  if (profile.role === 'aslab') {
+    return (
+      <View style={styles.notFound}>
+        <ErrorState message="Akses sesi belum tersedia untuk peran Aslab." />
+        <PrimaryButton label="Kembali" onPress={kembali} style={styles.backButton} />
+      </View>
+    );
+  }
+
   if (deleting) return <LoadingState message="Menghapus sesi..." />;
   if (muat.status === 'loading') return <LoadingState message="Memuat detail sesi..." />;
   if (muat.status === 'error') {
@@ -255,8 +272,9 @@ export default function SessionDetailScreen() {
     );
   }
 
-  const milikSaya =
-    profile.role === 'asisten' ? pengampu : (profile.kelasIds ?? []).includes(session.kelasId);
+  const milikSaya = profile.role === 'asisten'
+    ? pengampu
+    : profile.role === 'praktikan' && (profile.kelasIds ?? []).includes(session.kelasId);
   const presence = describePresence(session, profile.role, milikSaya, hadir, jumlahHadir);
   const tone = TONE[presence.tone];
   // ID dokumen tidak ditampilkan; selama nama kelas belum terbaca pakai teks netral.
@@ -335,7 +353,9 @@ export default function SessionDetailScreen() {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionLabel}>{profile.role === 'asisten' ? 'Kehadiran' : 'Presensi Kamu'}</Text>
+        <Text style={styles.sectionLabel}>
+          {profile.role === 'asisten' ? 'Kehadiran' : profile.role === 'praktikan' ? 'Presensi Kamu' : 'Sesi'}
+        </Text>
         <View style={styles.presence} accessibilityLiveRegion="polite">
           <View style={[styles.presenceIcon, { backgroundColor: tone.bg }]}>
             <Ionicons name={presence.icon} size={22} color={tone.color} />

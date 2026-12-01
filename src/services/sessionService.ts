@@ -50,7 +50,7 @@ import {
   slotSudahLewat,
   waktuWib,
 } from "./jadwalService";
-// Zhafran (feat/push-notif, SRS-35): kirim push notification saat sesi dibuka, jadwal diubah, izin diputuskan.
+// Zhafran (feat/push-notif, SRS-35): kirim push notification saat sesi dibuka, jadwal dibuat/diubah, izin diputuskan.
 import { kirimNotifikasi } from "./notificationService";
 import { withTimeout } from "./serviceUtils";
 
@@ -501,6 +501,7 @@ async function siapkanJadwal(asistenId: string, data: SessionInput, kecualiSessi
       slot: slot.slot,
     },
     booking: { kelasId: kelas.id, labKode: lab.kode, tanggal: data.tanggal, slot: slot.slot },
+    pesertaIds: kelas.pesertaIds,
   };
 }
 
@@ -520,7 +521,7 @@ function pesanSimpanJadwal(e: unknown): never {
 export async function createSession(asistenId: string, input: SessionInput): Promise<string> {
   const data = validasiSesi(input);
   tolakJadwalLewat(data.tanggal, data.slot);
-  const { jadwal, booking } = await siapkanJadwal(asistenId, data);
+  const { jadwal, booking, pesertaIds } = await siapkanJadwal(asistenId, data);
 
   const ref = doc(collection(db, "sessions"));
   const sesi: Omit<Session, "id"> = { ...jadwal, asistenId, status: "belum_dibuka" };
@@ -535,6 +536,21 @@ export async function createSession(asistenId: string, input: SessionInput): Pro
   } catch (e) {
     pesanSimpanJadwal(e);
   }
+
+  // SRS-35: Kirim notifikasi ke seluruh praktikan kelas saat jadwal sesi baru dibuat.
+  // Gagal kirim notif tidak boleh mengganggu alur tambah sesi (dikirim di latar, tidak ditunggu).
+  if (pesertaIds.length > 0) {
+    kirimDiLatar("createSession", async () => {
+      const tanggalTeks = formatTanggal(`${jadwal.tanggal}T00:00:00`);
+      await kirimNotifikasi(
+        pesertaIds,
+        "Jadwal Sesi Baru 📅",
+        `Sesi ${jadwal.praktikum} dijadwalkan pada ${tanggalTeks}, ${jadwal.waktuMulai}–${jadwal.waktuSelesai} WIB di ${jadwal.ruangan}.`,
+        { layar: "jadwal", id: ref.id, penting: true },
+      );
+    });
+  }
+
   return ref.id;
 }
 

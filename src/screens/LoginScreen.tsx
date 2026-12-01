@@ -42,7 +42,9 @@ export default function LoginScreen() {
 
   // Sudah login -> arahkan ke layar sesuai peran.
   if (state.status === 'authenticated') {
-    return <Redirect href={state.profile.role === 'asisten' ? '/asisten/home' : '/praktikan/home'} />;
+    if (state.profile.role === 'asisten') return <Redirect href="/asisten/home" />;
+    if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
+    return <AuthLoadingGate message="Profil Aslab dikenali. Antarmuka Aslab belum tersedia pada tahap ini." />;
   }
 
   const displayedError = error || authError || '';
