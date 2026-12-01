@@ -1,11 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { type LayoutChangeEvent, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { STATUS_SESI } from '../lib/constants';
 import type { Attendance, ClassDoc, LeaveRequest, Profile, Session } from '../lib/types';
 import { subscribeClass, subscribePeserta } from '../services/classService';
+import { subscribeLateFeesForSession, type LateFeeInvoice } from '../services/lateFeeService';
 import {
+  labelTanggal,
+  labelWaktu,
+  sesiLupaDitutup,
   subscribeAttendances,
   subscribeLeaveRequestsForAsisten,
   subscribeSessions,
@@ -48,6 +53,7 @@ function urutkanSesiRekap(items: Session[]): Session[] {
 }
 
 export default function RecapScreen() {
+  const { sessionId: paramSessionId } = useLocalSearchParams<{ sessionId?: string }>();
   const { profile, role, loading: authLoading } = useAuth();
   const profileId = profile?.id;
   const { labelKelas } = useNamaKelas();
@@ -57,11 +63,24 @@ export default function RecapScreen() {
     loading: boolean;
     error: string | null;
   } | null>(null);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [manualSelection, setManualSelection] = useState<{
+    param: string | undefined;
+    sessionId: string;
+  } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [kelasState, setKelasState] = useState<{ kelasId: string; cls: ClassDoc | null } | null>(null);
   const [pesertaState, setPesertaState] = useState<{ key: string; items: Profile[] } | null>(null);
   const [izinAll, setIzinAll] = useState<LeaveRequest[]>([]);
+  const [lateFeeState, setLateFeeState] = useState<{
+    sessionId: string;
+    items: LateFeeInvoice[];
+  } | null>(null);
+  const selectedSessionId =
+    (manualSelection && manualSelection.param === paramSessionId
+      ? manualSelection.sessionId
+      : null) ??
+    paramSessionId ??
+    null;
   const [attendanceResult, setAttendanceResult] = useState<{
     sessionId: string;
     items: Attendance[];
@@ -212,34 +231,57 @@ export default function RecapScreen() {
     return subscribeLeaveRequestsForAsisten(profileId, setIzinAll, () => setIzinAll([]));
   }, [profileId, role]);
 
+  useEffect(() => {
+    if (!selectedSessionKey) return;
+    return subscribeLateFeesForSession(
+      selectedSessionKey,
+      (items) => setLateFeeState({ sessionId: selectedSessionKey, items }),
+      () => setLateFeeState({ sessionId: selectedSessionKey, items: [] }),
+    );
+  }, [selectedSessionKey]);
+
+  const lateFees = useMemo(
+    () => (lateFeeState && lateFeeState.sessionId === selectedSessionKey ? lateFeeState.items : []),
+    [lateFeeState, selectedSessionKey],
+  );
+
   const currentAttendanceResult =
     attendanceResult && attendanceResult.sessionId === selectedSessionKey
       ? attendanceResult
       : null;
-  const attendances = selectedSessionKey ? currentAttendanceResult?.items ?? [] : [];
+  const attendances = useMemo(
+    () => (selectedSessionKey ? currentAttendanceResult?.items ?? [] : []),
+    [selectedSessionKey, currentAttendanceResult],
+  );
   const isLoadingAttendances =
     !!selectedSessionKey &&
     (!currentAttendanceResult || currentAttendanceResult.loading);
   const attendanceError = currentAttendanceResult?.error ?? null;
-  const pesertaItems =
-    pesertaIds.length > 0 && pesertaState && pesertaState.key === pesertaKey
-      ? pesertaState.items
-      : [];
+  const pesertaItems = useMemo(
+    () =>
+      pesertaIds.length > 0 && pesertaState && pesertaState.key === pesertaKey
+        ? pesertaState.items
+        : [],
+    [pesertaIds.length, pesertaState, pesertaKey],
+  );
   const izinSesi = useMemo(
     () => izinAll.filter((l) => l.sessionId === selectedSessionKey),
     [izinAll, selectedSessionKey]
   );
   // "Tidak hadir" hanya berlaku untuk sesi yang sudah ditutup, atau yang sedang dibuka tetapi
   // waktu selesainya sudah lewat. Sesi Belum Dibuka tidak pernah menandai siapa pun tidak hadir.
+  const sesiLupa = !!selectedSession && sesiLupaDitutup(selectedSession);
   const sesiSelesai =
     selectedSession?.status === STATUS_SESI.DITUTUP ||
+    sesiLupa ||
     (selectedSession?.status === STATUS_SESI.DIBUKA && waktuSesiLewat(selectedSession, now));
   const attendanceRows = useMemo(
-    () => buildRekap(pesertaItems, attendances, izinSesi, sesiSelesai),
-    [pesertaItems, attendances, izinSesi, sesiSelesai]
+    () => buildRekap(pesertaItems, attendances, izinSesi, sesiSelesai, { session: selectedSession, lateFees }),
+    [pesertaItems, attendances, izinSesi, sesiSelesai, selectedSession, lateFees]
   );
   const jumlah = {
     hadir: attendanceRows.filter((r) => r.status === 'hadir').length,
+    terlambat: attendanceRows.filter((r) => r.status === 'hadir' && r.terlambat).length,
     izin: attendanceRows.filter((r) => r.status === 'izin').length,
     belum: attendanceRows.filter((r) => r.status === 'belum').length,
     tidak: attendanceRows.filter((r) => r.status === 'tidak').length,
@@ -298,6 +340,16 @@ export default function RecapScreen() {
             {REKAP_LABEL[item.status]}
           </Text>
           {item.status === 'hadir' ? <Text style={styles.timeValue}>{item.waktuTampil}</Text> : null}
+          {item.status === 'hadir' && item.terlambat ? (
+            <Text style={styles.lateTag}>
+              Terlambat · {item.telatMenit} mnt
+              {item.dendaStatus === 'paid'
+                ? ' (Denda lunas)'
+                : item.dendaStatus === 'unpaid' || item.dendaStatus === 'pending'
+                  ? ' (Ada denda)'
+                  : ''}
+            </Text>
+          ) : null}
           {item.status === 'hadir' && item.manual ? (
             <Text style={styles.manualTag}>Dicatat asisten</Text>
           ) : null}
@@ -336,7 +388,7 @@ export default function RecapScreen() {
                   <Text style={styles.dropdownCaption}>Sesi / Kelas</Text>
                   <Text numberOfLines={1} style={styles.dropdownValue}>
                     {selectedSession
-                      ? `${selectedSession.praktikum} · ${labelKelas(selectedSession.kelasId)} · ${selectedSession.tanggal}`
+                      ? `${selectedSession.praktikum} · ${labelKelas(selectedSession.kelasId)} · ${labelTanggal(selectedSession.tanggal)}`
                       : 'Pilih sesi'}
                   </Text>
                 </View>
@@ -367,7 +419,7 @@ export default function RecapScreen() {
                             accessibilityState={{ selected }}
                             accessibilityLabel={`${session.praktikum}, ${labelKelas(session.kelasId)}, ${session.tanggal}`}
                             onPress={() => {
-                              setSelectedSessionId(session.id);
+                              setManualSelection({ param: paramSessionId, sessionId: session.id });
                               setPickerOpen(false);
                             }}
                             style={({ pressed }) => [
@@ -392,7 +444,7 @@ export default function RecapScreen() {
                                   selected && styles.sessionOptionTitleSelected,
                                 ]}
                               >
-                                {labelKelas(session.kelasId)} · {session.tanggal}
+                                {labelKelas(session.kelasId)} · {labelTanggal(session.tanggal)}
                               </Text>
                             </View>
                             {selected ? <Ionicons name="checkmark" size={18} color={colors.primaryText} /> : null}
@@ -413,10 +465,10 @@ export default function RecapScreen() {
                   <Text style={styles.selectedSessionTitle}>{selectedSession.praktikum}</Text>
                   <Text style={styles.selectedSessionDetails}>{labelKelas(selectedSession.kelasId)}</Text>
                 </View>
-                <StatusBadge status={selectedSession.status} />
+                <StatusBadge status={sesiLupa ? STATUS_SESI.DITUTUP : selectedSession.status} />
               </View>
               <Text style={styles.selectedSessionDetails} numberOfLines={1}>
-                {selectedSession.tanggal}, {selectedSession.waktuMulai} - {selectedSession.waktuSelesai} · {selectedSession.ruangan}
+                {labelTanggal(selectedSession.tanggal)}, {labelWaktu(selectedSession)} · {selectedSession.ruangan}
               </Text>
               {!isLoadingAttendances && selectedSession.status !== STATUS_SESI.BELUM ? (
                 <View style={styles.countContainer}>
@@ -424,6 +476,12 @@ export default function RecapScreen() {
                     <Text style={styles.countValue}>{jumlah.hadir}</Text>
                     <Text style={styles.countLabel}>hadir</Text>
                   </View>
+                  {jumlah.terlambat > 0 ? (
+                    <View style={styles.countItem}>
+                      <Text style={[styles.countValue, styles.countIzin]}>{jumlah.terlambat}</Text>
+                      <Text style={styles.countLabel}>terlambat</Text>
+                    </View>
+                  ) : null}
                   <View style={styles.countItem}>
                     <Text style={[styles.countValue, styles.countIzin]}>{jumlah.izin}</Text>
                     <Text style={styles.countLabel}>izin</Text>
@@ -622,6 +680,7 @@ const styles = StyleSheet.create({
   studentNim: { ...text.caption },
   timeContainer: { alignItems: 'flex-end', gap: 2 },
   timeLabel: { ...text.caption },
+  lateTag: { fontSize: 10.5, fontFamily: font.bold, color: colors.warning, textAlign: 'right' },
   manualTag: { fontSize: 10.5, fontFamily: font.semibold, color: colors.textSecondary, textAlign: 'right' },
   timeValue: { fontSize: 11.5, fontFamily: font.bold, color: colors.text, textAlign: 'right' },
   emptyWrap: { flex: 1 },

@@ -30,10 +30,15 @@ import {
 } from '../services/attendanceService';
 import { subscribeClass, subscribePeserta } from '../services/classService';
 import {
+  closeSession,
+  labelTanggal,
+  labelWaktu,
+  sesiLupaDitutup,
   subscribeAttendances,
   subscribeLeaveRequestsForAsisten,
   subscribeSession,
 } from '../services/sessionService';
+import { subscribeLateFeesForSession, type LateFeeInvoice } from '../services/lateFeeService';
 import { REKAP_LABEL, buildRekap, waktuSesiLewat, type RekapRow } from '../utils/rekap';
 
 type Aksi = { type: 'hadir' | 'reset'; row: RekapRow };
@@ -54,6 +59,9 @@ export default function ManualAttendanceScreen() {
   const [pesertaState, setPesertaState] = useState<{ key: string; items: Profile[] } | null>(null);
   const [attState, setAttState] = useState<{ sessionId: string; items: Attendance[] } | null>(null);
   const [izinAll, setIzinAll] = useState<LeaveRequest[]>([]);
+  const [lateFees, setLateFees] = useState<LateFeeInvoice[]>([]);
+  const [konfirmasiTutup, setKonfirmasiTutup] = useState(false);
+  const [menutup, setMenutup] = useState(false);
 
   const [kodeState, setKodeState] = useState<{
     sessionId: string;
@@ -103,10 +111,20 @@ export default function ManualAttendanceScreen() {
   const sessionLoading = !!sessionId && !(sessionState && sessionState.id === sessionId);
 
   const kelasId = session?.kelasId ?? null;
-  // Asisten hanya bisa membaca sesi kelas yang dia ampu (firestore.rules), jadi sesi yang terbaca
-  // oleh asisten = sesi miliknya, baik sebagai pembuat maupun partner.
-  const sesiMilikku = !!session && !!profileId && profile?.role === 'asisten';
-  const sesiDibuka = session?.status === STATUS_SESI.DIBUKA;
+  const kelasAktif = kelasState && kelasState.kelasId === kelasId ? kelasState.cls : null;
+  const kelasLoading = !!session && !!kelasId && !(kelasState && kelasState.kelasId === kelasId);
+  const pengampuIds = kelasAktif?.asistenIds?.length
+    ? kelasAktif.asistenIds
+    : session?.asistenId
+      ? [session.asistenId]
+      : [];
+  const sesiMilikku =
+    !!session &&
+    !!profileId &&
+    profile?.role === 'asisten' &&
+    !kelasLoading &&
+    pengampuIds.includes(profileId);
+  const sesiDibuka = session?.status === STATUS_SESI.DIBUKA && !sesiLupaDitutup(session);
 
   // Kode unik presensi (hanya terbaca oleh asisten pengampu, lihat firestore.rules).
   useEffect(() => {
@@ -116,6 +134,11 @@ export default function ManualAttendanceScreen() {
       (kode) => setKodeState({ sessionId, kode, error: false }),
       () => setKodeState({ sessionId, kode: null, error: true })
     );
+  }, [sessionId, sesiMilikku]);
+
+  useEffect(() => {
+    if (!sessionId || !sesiMilikku) return;
+    return subscribeLateFeesForSession(sessionId, setLateFees, () => setLateFees([]));
   }, [sessionId, sesiMilikku]);
 
   const kodeAktif = kodeState && kodeState.sessionId === sessionId ? kodeState : null;
@@ -140,7 +163,6 @@ export default function ManualAttendanceScreen() {
     );
   }, [kelasId]);
 
-  const kelasAktif = kelasState && kelasState.kelasId === kelasId ? kelasState.cls : null;
   const pesertaIds = kelasAktif?.pesertaIds ?? [];
   const pesertaKey = `${kelasId ?? ''}:${pesertaIds.join(',')}`;
 
@@ -160,21 +182,27 @@ export default function ManualAttendanceScreen() {
     return subscribeLeaveRequestsForAsisten(profileId, setIzinAll, () => setIzinAll([]));
   }, [profileId, role]);
 
-  const pesertaItems =
-    pesertaIds.length > 0 && pesertaState && pesertaState.key === pesertaKey
-      ? pesertaState.items
-      : [];
-  const attendances = attState && attState.sessionId === sessionId ? attState.items : [];
+  const pesertaItems = useMemo(
+    () =>
+      pesertaIds.length > 0 && pesertaState && pesertaState.key === pesertaKey
+        ? pesertaState.items
+        : [],
+    [pesertaIds.length, pesertaState, pesertaKey],
+  );
+  const attendances = useMemo(
+    () => (attState && attState.sessionId === sessionId ? attState.items : []),
+    [attState, sessionId],
+  );
   const izinSesi = useMemo(
     () => izinAll.filter((l) => l.sessionId === sessionId),
     [izinAll, sessionId]
   );
 
-  const dibuka = session?.status === STATUS_SESI.DIBUKA;
+  const dibuka = sesiDibuka;
   const sesiLewat = dibuka && waktuSesiLewat(session, now);
   const rows = useMemo(
-    () => buildRekap(pesertaItems, attendances, izinSesi, sesiLewat),
-    [pesertaItems, attendances, izinSesi, sesiLewat]
+    () => buildRekap(pesertaItems, attendances, izinSesi, sesiLewat, { session, lateFees }),
+    [pesertaItems, attendances, izinSesi, sesiLewat, session, lateFees]
   );
   const jumlahHadir = rows.filter((r) => r.status === 'hadir').length;
 
@@ -236,7 +264,7 @@ export default function ManualAttendanceScreen() {
     </View>
   );
 
-  if (authLoading || sessionLoading) {
+  if (authLoading || sessionLoading || kelasLoading) {
     return layar(
       <View style={styles.state}>
         <LoadingState message="Memuat sesi..." />
@@ -268,6 +296,22 @@ export default function ManualAttendanceScreen() {
     );
   }
 
+  const tutupSesiSekarang = async () => {
+    if (!session || !profileId || menutup) return;
+    setMenutup(true);
+    setNotice(null);
+    try {
+      await closeSession(session.id, profileId);
+      setKonfirmasiTutup(false);
+      setNotice({ ok: true, message: `Sesi ${session.praktikum} berhasil ditutup.` });
+    } catch (e) {
+      setKonfirmasiTutup(false);
+      setNotice({ ok: false, message: e instanceof Error ? e.message : 'Gagal menutup sesi.' });
+    } finally {
+      setMenutup(false);
+    }
+  };
+
   return layar(
     <>
       <FlatList
@@ -282,14 +326,25 @@ export default function ManualAttendanceScreen() {
                   <Text style={styles.sessionTitle}>{session.praktikum}</Text>
                   <Text style={styles.caption}>{labelKelas(session.kelasId)}</Text>
                 </View>
-                <StatusBadge status={session.status} />
+                <StatusBadge status={dibuka ? STATUS_SESI.DIBUKA : STATUS_SESI.DITUTUP} />
               </View>
               <Text style={styles.caption}>
-                {session.tanggal}, {session.waktuMulai} - {session.waktuSelesai} · {session.ruangan}
+                {labelTanggal(session.tanggal)}, {labelWaktu(session)} · {session.ruangan}
               </Text>
               <Text style={styles.caption}>
                 {jumlahHadir} dari {rows.length} praktikan hadir
               </Text>
+              {dibuka ? (
+                <PrimaryButton
+                  label="Tutup sesi"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => setKonfirmasiTutup(true)}
+                  disabled={menutup}
+                  loading={menutup}
+                  style={styles.tombolTutupSesi}
+                />
+              ) : null}
             </View>
 
             {dibuka ? (
@@ -365,6 +420,12 @@ export default function ManualAttendanceScreen() {
                 >
                   {REKAP_LABEL[item.status]}
                 </Text>
+                {item.status === 'hadir' ? (
+                  <Text style={styles.timeValue}>{item.waktuTampil}</Text>
+                ) : null}
+                {item.status === 'hadir' && item.terlambat ? (
+                  <Text style={styles.lateTag}>Terlambat · {item.telatMenit} mnt</Text>
+                ) : null}
                 {item.status === 'hadir' && item.manual ? (
                   <Text style={styles.manualTag}>Dicatat asisten</Text>
                 ) : null}
@@ -406,6 +467,17 @@ export default function ManualAttendanceScreen() {
         confirmLabel={teks.label}
         onConfirm={konfirmasi}
         onCancel={() => setAksi(null)}
+      />
+
+      <ConfirmModal
+        visible={konfirmasiTutup}
+        title="Tutup sesi?"
+        message={`Apakah kamu yakin ingin menutup ${session.praktikum}? Sesi yang sudah ditutup tidak dapat dibuka kembali.`}
+        confirmLabel={menutup ? 'Memproses...' : 'Tutup sesi'}
+        onConfirm={tutupSesiSekarang}
+        onCancel={() => {
+          if (!menutup) setKonfirmasiTutup(false);
+        }}
       />
 
       {/* QR dibuka di Modal agar menutupi seluruh layar dan tidak ikut ter-scroll. */}
@@ -460,6 +532,7 @@ const styles = StyleSheet.create({
   },
   kodeHint: { ...text.caption, textAlign: 'center' },
   tombolQr: { alignSelf: 'stretch', marginTop: 8 },
+  tombolTutupSesi: { marginTop: 4 },
   feedback: { padding: 12, borderWidth: 1, borderRadius: 14, backgroundColor: colors.card },
   errorFeedback: { borderColor: colors.danger, backgroundColor: colors.dangerTint },
   successFeedback: { borderColor: colors.success, backgroundColor: colors.successTint },
@@ -489,5 +562,7 @@ const styles = StyleSheet.create({
   statusHadir: { color: colors.success },
   statusIzin: { color: colors.warning },
   statusTidak: { color: colors.danger },
+  timeValue: { fontSize: 11, fontFamily: font.bold, color: colors.text, textAlign: 'right' },
+  lateTag: { fontSize: 10.5, fontFamily: font.bold, color: colors.warning, textAlign: 'right' },
   manualTag: { fontSize: 11, fontFamily: font.semibold, color: colors.textSecondary, textAlign: 'right' },
 });

@@ -52,7 +52,7 @@ import {
 } from "./jadwalService";
 // Zhafran (feat/push-notif, SRS-35): kirim push notification saat sesi dibuka, jadwal dibuat/diubah, izin diputuskan.
 import { kirimNotifikasi } from "./notificationService";
-import { withTimeout } from "./serviceUtils";
+import { isTimeoutError, withTimeout } from "./serviceUtils";
 
 /** Durasi setiap sesi praktikum: tepat 2 jam (satu slot). */
 export const DURASI_SESI_MENIT = 120;
@@ -128,6 +128,11 @@ export function subscribeSessions(
     );
   }
 
+  if (profile.role !== "praktikan") {
+    onData([]);
+    return () => {};
+  }
+
   const kelasIds = profile.kelasIds ?? [];
   if (kelasIds.length === 0) {
     // Hindari query `in` dengan array kosong karena Firestore melempar error.
@@ -174,13 +179,14 @@ export function subscribeSession(
 
 /** Kelas yang diampu asisten (sekali baca). */
 function getKelasAsisten(asistenId: string): Promise<ClassDoc[]> {
-  return new Promise((resolve, reject) => {
-    let unsub: (() => void) | null = null;
-    let selesai = false;
-    const akhiri = () => {
-      selesai = true;
-      unsub?.();
-    };
+  let unsub: (() => void) | null = null;
+  let selesai = false;
+  const akhiri = () => {
+    selesai = true;
+    unsub?.();
+  };
+
+  const promise = new Promise<ClassDoc[]>((resolve, reject) => {
     unsub = subscribeClassesForAsisten(
       asistenId,
       (classes) => {
@@ -193,6 +199,11 @@ function getKelasAsisten(asistenId: string): Promise<ClassDoc[]> {
       }
     );
     if (selesai) unsub();
+  });
+
+  return withTimeout(promise, 12000).catch((e) => {
+    akhiri();
+    throw e;
   });
 }
 
@@ -237,17 +248,33 @@ export async function openSession(sessionId: string, asistenId: string): Promise
 
   // Satu asisten hanya boleh punya SATU sesi dibuka dalam satu waktu (termasuk sesi yang dibuka
   // partnernya di kelas lain yang juga dia ampu). Pemeriksaan di aplikasi: rules tidak bisa query.
-  for (const kelas of await getKelasAsisten(asistenId)) {
-    const sedangDibuka = await getDocs(
-      query(
-        collection(db, "sessions"),
-        where("kelasId", "==", kelas.id),
-        where("status", "==", "dibuka"),
-        limit(2)
-      )
+  // Sesi lama yang lupa ditutup (> 1 jam lewat jam selesai) ditutup otomatis lebih dulu agar tidak memblokir.
+  const kelasAsisten = await getKelasAsisten(asistenId);
+  for (const kelas of kelasAsisten) {
+    const sedangDibuka = await withTimeout(
+      getDocs(
+        query(
+          collection(db, "sessions"),
+          where("kelasId", "==", kelas.id),
+          where("status", "==", "dibuka"),
+          limit(5)
+        )
+      ),
+      12000
     );
-    const lain = sedangDibuka.docs.find((d) => d.id !== sessionId);
-    if (lain) {
+    for (const d of sedangDibuka.docs) {
+      if (d.id === sessionId) continue;
+      const sesiLain = { ...(d.data() as Session), id: d.id };
+      if (sesiLupaDitutup(sesiLain)) {
+        await withTimeout(
+          updateDoc(doc(db, "sessions", d.id), {
+            status: "ditutup" as StatusSesi,
+            closedAt: serverTimestamp(),
+          }),
+          8000
+        ).catch(() => {});
+        continue;
+      }
       throw new Error(
         `Sesi ${labelKelas(kelas)} (${kelas.praktikum}) masih dibuka. Tutup sesi tersebut sebelum membuka sesi lain.`
       );
@@ -259,7 +286,14 @@ export async function openSession(sessionId: string, asistenId: string): Promise
   const batch = writeBatch(db);
   batch.update(ref, { status: "dibuka" as StatusSesi, openedAt: serverTimestamp() });
   batch.set(doc(db, "sessionCodes", sessionId), dataKodePresensi({ ...sesi, id: sessionId }, asistenId));
-  await batch.commit();
+  try {
+    await withTimeout(batch.commit(), 15000);
+  } catch (e) {
+    if (isTimeoutError(e)) {
+      throw new Error("Koneksi bermasalah. Sesi belum dapat dibuka; periksa internet lalu coba lagi.");
+    }
+    throw e;
+  }
 
   // SRS-35: Kirim notifikasi ke seluruh praktikan kelas saat sesi dibuka.
   // Gagal kirim notif tidak boleh mengganggu alur buka sesi (dikirim di latar, tidak ditunggu).
@@ -286,7 +320,9 @@ export async function closeSession(sessionId: string, asistenId: string): Promis
     throw new Error("Hanya sesi yang sedang dibuka yang bisa ditutup.");
   }
 
-  await updateDoc(ref, { status: "ditutup" as StatusSesi, closedAt: serverTimestamp() });
+  await tungguTulis(
+    updateDoc(ref, { status: "ditutup" as StatusSesi, closedAt: serverTimestamp() })
+  );
 }
 
 /** Sesi `dibuka` yang lupa ditutup: sudah lewat 1 jam dari jam selesai jadwalnya. */
