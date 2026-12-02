@@ -28,7 +28,7 @@ for (const host of [AUTH_HOST, FIRESTORE_HOST]) {
   }
 }
 
-// ─── Data contoh ──────────────────────────────────────────────────────────────
+// Data contoh
 const MK_PPK = 'Praktikum PPK';
 const MK_BASDAT = 'Basis Data';
 
@@ -98,7 +98,7 @@ const classes = [
 // Sesi besok (WIB) di Lab B slot 1 untuk kelas PPK A, lengkap dengan booking-nya.
 const besokWib = new Date(Date.now() + 7 * 3600 * 1000 + 24 * 3600 * 1000).toISOString().slice(0, 10);
 
-// ─── Konversi nilai -> format REST Firestore ──────────────────────────────────
+// Konversi nilai -> format REST Firestore
 function nilai(v) {
   if (v === null || v === undefined) return { nullValue: null };
   if (v instanceof Date) return { timestampValue: v.toISOString() };
@@ -148,7 +148,7 @@ async function kosongkan() {
   console.log('Emulator dikosongkan (Auth + Firestore).');
 }
 
-// ─── Jalankan ─────────────────────────────────────────────────────────────────
+// Jalankan
 async function main() {
   console.log(`Seed emulator — project ${PROJECT_ID} (auth ${AUTH_HOST}, firestore ${FIRESTORE_HOST})`);
   if (RESET) await kosongkan();

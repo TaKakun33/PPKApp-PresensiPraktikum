@@ -31,7 +31,7 @@ import type { PublicRegisterRole } from '../lib/constants';
 import type { Profile } from '../lib/types';
 import { createAppError, getErrorCode, getFriendlyError, withTimeout } from './serviceUtils';
 
-// ─── validasi ─────────────────────────────────────────────────────────────────
+// validasi
 
 export type RegisterInput = {
   role: PublicRegisterRole;
@@ -73,7 +73,7 @@ export function validateRegisterInput(input: RegisterInput): RegisterErrors {
   return errors;
 }
 
-// ─── pesan error ──────────────────────────────────────────────────────────────
+// pesan error
 
 export function getAuthErrorMessage(e: unknown, fallback = 'Terjadi kesalahan. Coba lagi.'): string {
   switch (getErrorCode(e)) {
@@ -98,7 +98,7 @@ export function getAuthErrorMessage(e: unknown, fallback = 'Terjadi kesalahan. C
   }
 }
 
-// ─── penanda "sedang registrasi" ──────────────────────────────────────────────
+// penanda "sedang registrasi"
 // Begitu akun Auth dibuat, onAuthStateChanged langsung aktif padahal dokumen profil belum
 // sempat ditulis. AuthContext memakai penanda ini supaya tidak salah mengira profil hilang
 // lalu mengeluarkan pengguna yang baru mendaftar.
@@ -107,7 +107,7 @@ export function isRegistering(): boolean {
   return registering;
 }
 
-// ─── aksi ─────────────────────────────────────────────────────────────────────
+// aksi
 
 const PROFILE_WRITE_TIMEOUT_MS = 15000;
 
@@ -126,7 +126,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
   await withTimeout(sendPasswordResetEmail(auth, clean), PROFILE_WRITE_TIMEOUT_MS);
 }
 
-// ─── profil: ubah nama & password ─────────────────────────────────────────────
+// profil: ubah nama & password
 
 export const NAMA_MIN = 3;
 export const NAMA_MAX = 100; // selaras dengan firestore.rules
@@ -297,7 +297,7 @@ export async function registerUser(input: RegisterInput): Promise<void> {
   }
 }
 
-// ─── profil (real-time) ───────────────────────────────────────────────────────
+// profil (real-time)
 
 export type ProfileSnapshot = {
   exists: boolean;

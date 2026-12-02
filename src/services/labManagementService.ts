@@ -63,7 +63,7 @@ export type LabAdmin = {
   lokasiLengkap: boolean;
 };
 
-// ─── Pembacaan ────────────────────────────────────────────────────────────────
+// Pembacaan
 
 function angkaAtauNull(nilai: unknown): number | null {
   return typeof nilai === 'number' && Number.isFinite(nilai) ? nilai : null;
@@ -124,7 +124,7 @@ export function konteksDuplikat(labs: LabAdmin[]): { kodeAda: Set<string>; namaA
   };
 }
 
-// ─── Penulisan ────────────────────────────────────────────────────────────────
+// Penulisan
 
 function uidAslab(): string {
   const uid = auth.currentUser?.uid;

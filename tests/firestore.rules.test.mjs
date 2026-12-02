@@ -297,7 +297,7 @@ test('Aslab tidak dapat membaca, membuat, mengubah, atau menghapus sessionCodes'
   await assertFails(deleteDoc(existingRef));
 });
 
-// ─── SRS-38/39: Aslab mengelola master lab ───────────────────────────────────
+// SRS-38/39: Aslab mengelola master lab
 // Sama dengan kunciNamaDoc di src/utils/labSchema.ts (untuk nama ASCII).
 const namaKeyDari = (nama) => `n:${nama.trim().replace(/\s+/g, ' ').toLowerCase()}`;
 
@@ -451,7 +451,7 @@ test('Asisten dan praktikan tidak dapat membuat, mengubah data master, atau meng
   }
 });
 
-// ─── SRS-38: keunikan nama lab ditegakkan server (indeks labNames) ─────────────────────────
+// SRS-38: keunikan nama lab ditegakkan server (indeks labNames)
 const ASLAB_LAIN_UID = 'aslab-2';
 
 async function seedAslabLain() {
@@ -587,7 +587,7 @@ test('Menghapus lab arsip wajib ikut menghapus indeks namanya', async () => {
   assert.equal((await getDoc(doc(db, 'labNames', kunci))).exists(), false);
 });
 
-// ─── SRS-38: lab arsip tidak bisa dipakai jadwal sesi baru (ditegakkan server) ─────────────
+// SRS-38: lab arsip tidak bisa dipakai jadwal sesi baru (ditegakkan server)
 async function buatLabUntukJadwal(kode, status, ekstra = {}) {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), 'labs', kode), {

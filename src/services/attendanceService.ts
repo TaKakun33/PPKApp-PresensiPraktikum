@@ -201,7 +201,7 @@ export async function checkIn(
   }
 }
 
-// ─── Kode unik presensi (sessionCodes) ───────────────────────────────────────
+// Kode unik presensi (sessionCodes)
 // sessionCodes/{sessionId} = { sessionId, asistenId (yang membuka sesi), kode, createdAt }
 // Hanya asisten pengampu kelas (pembuat maupun partner) yang dapat membacanya; praktikan hanya bisa mengirim tebakan lewat
 // dokumen presensi dan rules yang membandingkannya.
@@ -352,7 +352,7 @@ export async function checkInManual(
   }
 }
 
-// ─── Status manual oleh asisten (Rekap) ──────────────────────────────────────
+// Status manual oleh asisten (Rekap)
 
 type SesiAsisten = Pick<Session, "id" | "status">;
 

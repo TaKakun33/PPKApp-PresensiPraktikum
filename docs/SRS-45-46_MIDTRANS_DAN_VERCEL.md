@@ -88,7 +88,7 @@ sequenceDiagram
 Sesuai pembagian kepemilikan file (§12), `firestore.rules` dikelola terpusat oleh PM. Tambahkan blok aturan berikut sebelum blok `match /{document=**}` di `firestore.rules`:
 
 ```javascript
-    // --- lateFees (SRS-44 & SRS-45: Tagihan Denda Keterlambatan) ---
+    // lateFees (SRS-44 & SRS-45: Tagihan Denda Keterlambatan)
     // Baca : praktikan pemilik tagihan, asisten pengampu sesi, atau Aslab (Dashboard Aslab).
     // Tulis: status pembayaran final HANYA boleh diubah oleh backend (Admin SDK melewati rules).
     match /lateFees/{invoiceId} {
@@ -116,7 +116,7 @@ Sesuai pembagian kepemilikan file (§12), `firestore.rules` dikelola terpusat ol
       allow update, delete: if false;
     }
 
-    // --- payments (SRS-45 & SRS-46: Transaksi Midtrans & Riwayat Pembayaran) ---
+    // payments (SRS-45 & SRS-46: Transaksi Midtrans & Riwayat Pembayaran)
     // Dibuat & diperbarui 100% oleh backend Next.js (Firebase Admin SDK).
     match /payments/{orderId} {
       allow read: if signedIn() && (

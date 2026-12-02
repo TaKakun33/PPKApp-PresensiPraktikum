@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // --- Helper -------------------------------------------------------------
+    // Helper
     function signedIn() {
       return request.auth != null;
     }
@@ -78,7 +78,7 @@ service cloud.firestore {
       return isPengampuKelas(sessionOf(sessionId).kelasId);
     }
 
-    // --- Jadwal: slot tetap 2 jam (WIB) -------------------------------------
+    // Jadwal: slot tetap 2 jam (WIB)
     // Sama dengan SLOT_WAKTU di src/lib/constants.ts: 08:00–10:00, 10:10–12:10, 13:00–15:00,
     // 15:40–17:40, 18:15–20:15.
     function slotValid(d) {
@@ -140,7 +140,7 @@ service cloud.firestore {
         && request.time < awalHari + duration.value(menitDari(d.waktuSelesai), 'm');
     }
 
-    // --- allowedAssistants --------------------------------------------------
+    // allowedAssistants
     // Daftar email yang boleh mendaftar sebagai asisten. ID dokumen = email dengan
     // HURUF KECIL (contoh: "asisten1@gmail.com"); isi dokumen bebas.
     // Hanya diisi admin lewat Firebase Console (Console melewati rules).
@@ -164,7 +164,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/allowedAssistants/$(request.auth.token.email.lower()));
     }
 
-    // --- nimIndex -----------------------------------------------------------
+    // nimIndex
     // Keunikan NIM ditegakkan SERVER. ID dokumen = NIM, isi { uid }.
     // Dibuat bersama profil praktikan dalam satu batch (lihat authService.registerUser):
     // - hanya pemilik uid yang boleh membuatnya, dan profil yang ditulis pada batch yang sama
@@ -183,7 +183,7 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
-    // --- users --------------------------------------------------------------
+    // users
     // - Baca (get): pemilik dokumen, asisten (daftar peserta), atau praktikan yang
     //          membutuhkan nama asisten pada dashboard.
     // - List : hanya asisten (mencari praktikan berdasarkan NIM). Praktikan TIDAK boleh query
@@ -270,7 +270,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- labs ---------------------------------------------------------------
+    // labs
     // Master lab: labs/{kode} = { kode, nama, lokasi, kapasitas, lat, lng, radiusMeter, mataKuliah,
     // mataKuliahIds, graceMenit, status, dibuatOleh, dibuatPada, diperbaruiOleh, diperbaruiPada,
     // diarsipkanOleh, diarsipkanPada } (dokumen lama boleh hanya { kode, nama, kapasitas, lat, lng, radiusMeter }).
@@ -401,7 +401,7 @@ service cloud.firestore {
         );
     }
 
-    // --- labNames -----------------------------------------------------------
+    // labNames
     // Indeks keunikan nama lab (SRS-38): labNames/{namaKey} = { kode, dibuatOleh, dibuatPada }. namaKey =
     // "n:" + nama lab yang dirapikan (huruf kecil, spasi tunggal), dihitung klien (kunciNamaDoc di labSchema.ts).
     // Dokumen yang sudah ada tidak bisa ditimpa (create pada dokumen ada = update = ditolak), jadi dua Aslab yang
@@ -432,7 +432,7 @@ service cloud.firestore {
         );
     }
 
-    // --- labBookings --------------------------------------------------------
+    // labBookings
     // Booking lab per slot: labBookings/{labKode}_{tanggal}_{slot} = { sessionId, kelasId, labKode,
     // tanggal, slot }. ID deterministik + update ditolak => satu lab hanya bisa dipakai SATU sesi
     // pada tanggal & slot yang sama (lab tidak bisa bentrok, ditegakkan server).
@@ -463,7 +463,7 @@ service cloud.firestore {
         );
     }
 
-    // --- classes ------------------------------------------------------------
+    // classes
     // Kelas A–E per praktikum: ID dokumen = `{praktikumId}_{kode}` sehingga satu praktikum hanya
     // punya satu Kelas A, satu Kelas B, dst. { namaKelas (= kode), kode, praktikum, praktikumId,
     // asistenId (pembuat), asistenIds (pengampu, maks. 2), pesertaIds }.
@@ -545,7 +545,7 @@ service cloud.firestore {
       }
     }
 
-    // --- sessions -----------------------------------------------------------
+    // sessions
     // Sesi milik KELAS: semua pengampu kelas (pembuat + partner) bisa membaca, membuka, menutup,
     // mengubah, dan menghapusnya, sehingga status sesi selalu sama bagi kedua asisten.
     // asistenId = pembuat sesi (tidak berubah). Jadwal wajib memakai lab + slot 2 jam dan memegang
@@ -637,7 +637,7 @@ service cloud.firestore {
         );
     }
 
-    // --- sessionCodes -------------------------------------------------------
+    // sessionCodes
     // Kode unik presensi per sesi: sessionCodes/{sessionId} = { sessionId, dibuatOleh, kode, expiresAt, createdAt }
     // `kode` = 5 karakter huruf besar/angka, dibuat saat sesi dibuka dan ditampilkan lewat QR.
     // Dibaca HANYA oleh asisten pengampu kelas sesi. Praktikan tidak bisa membacanya langsung:
@@ -664,7 +664,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // --- attendances --------------------------------------------------------
+    // attendances
     // SATU format dokumen (attendanceService.checkIn / checkInManual):
     //   ID = {sessionId}_{uid}, isi { sessionId, kelasId, userId, nama, nim, waktuHadir }
     //   (presensi sendiri oleh praktikan menambah { kode } = kode unik sesi, harus cocok dengan
@@ -736,7 +736,7 @@ service cloud.firestore {
         && sessionOf(resource.data.sessionId).status == 'dibuka';
     }
 
-    // --- leaveRequests ------------------------------------------------------
+    // leaveRequests
     // ID dokumen WAJIB `{sessionId}_{uid}` → satu pengajuan per praktikan per sesi; keunikan
     // ditegakkan server (pengajuan ganda dari dua perangkat / saat offline tidak bisa lolos).
     // Baca   : pemilik atau asisten pengampu kelas (pembuat maupun partner).
@@ -837,7 +837,7 @@ service cloud.firestore {
         && resource.data.status == 'menunggu';
     }
 
-    // --- pushTokens -----------------------
+    // pushTokens
     // Token push notifikasi per pengguna: pushTokens/{uid} = { token, platform, diperbaruiPada }.
     // - Tulis (create/update): Asisten/Praktikan hanya untuk UID sendiri, dengan field yang valid.
     // Token push notifikasi per pengguna:
@@ -876,7 +876,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- users/{uid}/notifications----------------
+    // users/{uid}/notifications
     // Kotak masuk riwayat notifikasi per pengguna agar notifikasi yang masuk bisa dilihat & diklik.
     // Notifikasi biasa otomatis dihapus setelah 3 hari; notifikasi penting dari asisten tetap disimpan.
     match /users/{uid}/notifications/{notifId} {
@@ -907,7 +907,44 @@ service cloud.firestore {
         && request.time >= resource.data.dibuatPada + duration.value(3, 'd');
     }
 
-    // --- Default: tolak koleksi lain ----------------------------------------
+    // lateFees (SRS-44 & SRS-45: Tagihan Denda Keterlambatan)
+    // Baca : praktikan pemilik tagihan, asisten pengampu sesi, atau Aslab (Dashboard Aslab).
+    // Tulis: status pembayaran final HANYA boleh diubah oleh backend (Admin SDK melewati rules).
+    match /lateFees/{invoiceId} {
+      allow get: if signedIn() && (
+        (isPraktikan() && invoiceId.matches('^.+_' + request.auth.uid + '$'))
+        || isAslab()
+        || (exists(/databases/$(database)/documents/lateFees/$(invoiceId))
+            && isPengampuSesi(resource.data.sessionId))
+      );
+
+      allow list: if signedIn() && (
+        (isPraktikan() && resource.data.userId == request.auth.uid)
+        || isAslab()
+        || isPengampuSesi(resource.data.sessionId)
+      );
+
+      // Izinkan create awal terbatas pada status 'unpaid'; update/delete tetap wajib false (hanya backend).
+      allow create: if (isPraktikan() || isAsisten())
+        && request.resource.data.status == 'unpaid'
+        && request.resource.data.paymentOrderId == null
+        && request.resource.data.paidAt == null
+        && invoiceId == (request.resource.data.sessionId + '_' + request.resource.data.userId);
+
+      allow update, delete: if false;
+    }
+
+    // payments (SRS-45 & SRS-46: Transaksi Midtrans & Riwayat Pembayaran)
+    // Dibuat & diperbarui 100% oleh backend Next.js (Firebase Admin SDK).
+    match /payments/{orderId} {
+      allow read: if signedIn() && (
+        (isPraktikan() && resource.data.userId == request.auth.uid)
+        || isAslab()
+      );
+      allow write: if false;
+    }
+
+    // Default: tolak koleksi lain
     match /{document=**} {
       allow read, write: if false;
     }

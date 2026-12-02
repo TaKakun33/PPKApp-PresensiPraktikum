@@ -166,7 +166,7 @@ function subscribeByIds<T>(
   return () => unsubs.forEach((u) => u());
 }
 
-// ─── KELAS ────────────────────────────────────────────────────────────────────
+// KELAS
 
 /**
  * Real-time listener kelas yang diampu asisten (sebagai pembuat ATAU partner).
@@ -398,7 +398,7 @@ export async function deleteClass(cls: ClassDoc): Promise<void> {
   await tungguTulis(batch.commit());
 }
 
-// ─── PESERTA ──────────────────────────────────────────────────────────────────
+// PESERTA
 
 /** Real-time listener profil peserta kelas. */
 export function subscribePeserta(

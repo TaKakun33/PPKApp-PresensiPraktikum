@@ -18,14 +18,14 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
-// ─── konstanta ────────────────────────────────────────────────────────────────
+// konstanta
 
 // Jeda agar layout sudah mengecil (keyboard selesai muncul) sebelum mengukur dan menggulir.
 const JEDA_SCROLL_MS = 150;
 // Jarak kosong antara bagian bawah input dan tepi atas keyboard.
 const JARAK_DI_ATAS_KEYBOARD = 24;
 
-// ─── tipe ─────────────────────────────────────────────────────────────────────
+// tipe
 
 // Hanya method yang kita butuhkan. ScrollView punya scrollTo, FlatList punya scrollToOffset.
 type KomponenScroll = {
@@ -33,7 +33,7 @@ type KomponenScroll = {
   scrollToOffset?: (opsi: { offset: number; animated: boolean }) => void;
 };
 
-// ─── hook ─────────────────────────────────────────────────────────────────────
+// hook
 
 export function useAutoScrollKeInput() {
   const komponenScroll = useRef<KomponenScroll | null>(null);

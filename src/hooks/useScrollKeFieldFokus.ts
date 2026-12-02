@@ -7,14 +7,14 @@
 import { useRef, type ComponentRef } from 'react';
 import type { LayoutChangeEvent, ScrollView } from 'react-native';
 
-// ─── konstanta ────────────────────────────────────────────────────────────────
+// konstanta
 
 // Jeda agar area layar sudah mengecil (keyboard selesai muncul) sebelum menggulir.
 const JEDA_SCROLL_MS = 250;
 // Jarak kosong di atas field setelah digulir.
 const JARAK_ATAS = 24;
 
-// ─── hook ─────────────────────────────────────────────────────────────────────
+// hook
 
 export function useScrollKeFieldFokus() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);

@@ -93,7 +93,7 @@ export default function MapsScreen() {
 
   const { status: lokasi, mintaIzin, cobaLagi: periksaUlangLokasi } = usePosisiPengguna(fokus);
 
-  // ─── Lab ────────────────────────────────────────────────────────────────────
+  // Lab
   const [labs, setLabs] = useState<LabPeta[] | null>(null);
   const [labDariCache, setLabDariCache] = useState(false);
   const [galatLab, setGalatLab] = useState<string | null>(null);
@@ -127,7 +127,7 @@ export default function MapsScreen() {
     };
   }, [fokus, muatLab]);
 
-  // ─── Sesi (aktivitas lab) ───────────────────────────────────────────────────
+  // Sesi (aktivitas lab)
   const [sekarang, setSekarang] = useState(() => Date.now());
   const [sesi, setSesi] = useState<Session[] | null>(null);
   const [galatSesi, setGalatSesi] = useState<string | null>(null);
@@ -184,7 +184,7 @@ export default function MapsScreen() {
     );
   }, [fokus, profile]);
 
-  // ─── Pilihan & tampilan peta ────────────────────────────────────────────────
+  // Pilihan & tampilan peta
   const [kodeTerpilih, setKodeTerpilih] = useState<string | null>(null);
   // Panel jarak ke setiap lab (muncul saat ikon posisi pengguna diketuk). Tidak bersamaan dengan info lab.
   const [infoPengguna, setInfoPengguna] = useState(false);
@@ -254,7 +254,7 @@ export default function MapsScreen() {
     if (posisi) peta.current?.animateToRegion(wilayahSekitar(posisi), 350);
   };
 
-  // ─── Banner kondisi (SRS-33) ────────────────────────────────────────────────
+  // Banner kondisi (SRS-33)
   let bannerLokasi: ReactElement | null = null;
   switch (lokasi.jenis) {
     case 'izin_ditolak':

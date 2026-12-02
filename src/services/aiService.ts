@@ -16,7 +16,7 @@
 import model from '../../ai/model-edom.json';
 import { createSentimentClassifier } from '../../ai/sentiment.js';
 
-// ─── kategori ─────────────────────────────────────────────────────────────────
+// kategori
 
 /** Harus sama dengan daftar `kategoriAI` di firestore.rules dan `labels` di ai/model-edom.json. */
 export const KATEGORI_IZIN = ['positif', 'netral', 'negatif'] as const;
@@ -35,7 +35,7 @@ export function labelKategori(kategori: string | null | undefined): string {
   return (KATEGORI_LABEL as Record<string, string>)[kategori] ?? kategori;
 }
 
-// ─── tipe ─────────────────────────────────────────────────────────────────────
+// tipe
 
 export type AiResult = {
   kategori: string | null;
@@ -50,7 +50,7 @@ export type AiResult = {
 export const CATATAN_AI =
   'Prediksi otomatis (eksperimental, model sentimen). Hanya pendukung; keputusan tetap di tangan asisten.';
 
-// ─── pembuatan model ──────────────────────────────────────────────────────────
+// pembuatan model
 
 // Dibuat sekali di luar fungsi supaya tidak dibuat ulang setiap pengajuan izin.
 // createSentimentClassifier melempar error jika format model tidak didukung, jadi dibungkus try/catch
@@ -64,7 +64,7 @@ try {
   galatMemuatModel = e instanceof Error ? e.message : 'Model AI gagal dimuat.';
 }
 
-// ─── klasifikasi ──────────────────────────────────────────────────────────────
+// klasifikasi
 
 const ALASAN_GAGAL: Record<string, string> = {
   empty_input: 'Alasan kosong, tidak dapat dianalisis.',

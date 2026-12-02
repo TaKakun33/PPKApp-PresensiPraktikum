@@ -29,7 +29,7 @@ export type LabBooking = {
   slot: number;
 };
 
-// ─── Lab ──────────────────────────────────────────────────────────────────────
+// Lab
 
 function daftarSlug(nilai: unknown): string[] {
   return Array.isArray(nilai) ? nilai.filter((x): x is string => typeof x === 'string') : [];
@@ -84,7 +84,7 @@ export async function getLab(kode: string): Promise<Lab | null> {
   };
 }
 
-// ─── Slot waktu ───────────────────────────────────────────────────────────────
+// Slot waktu
 
 export function getSlot(nomor: number | undefined): SlotWaktu | undefined {
   return SLOT_WAKTU.find((s) => s.slot === nomor);
@@ -112,7 +112,7 @@ export function slotSudahLewat(tanggal: string, slot: SlotWaktu): boolean {
   return Date.now() >= waktuWib(tanggal, slot.selesai);
 }
 
-// ─── Booking lab ──────────────────────────────────────────────────────────────
+// Booking lab
 
 export function bookingId(labKode: string, tanggal: string, slot: number): string {
   return `${labKode}_${tanggal}_${slot}`;

@@ -91,7 +91,7 @@ export type ErrorLab = Partial<Record<FieldLab, string>>;
 
 export type HasilValidasi = { errors: ErrorLab; data: LabData | null };
 
-// ─── Normalisasi ──────────────────────────────────────────────────────────────
+// Normalisasi
 
 export function normalisasiKode(kode: string): string {
   return kode.trim().toUpperCase();
@@ -165,7 +165,7 @@ export function parseAngka(masukan: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-// ─── Validasi satu lab ────────────────────────────────────────────────────────
+// Validasi satu lab
 
 /**
  * Validasi isian lab.
@@ -285,7 +285,7 @@ export function formDariLab(lab: {
   };
 }
 
-// ─── Bulk import: pemetaan kolom ──────────────────────────────────────────────
+// Bulk import: pemetaan kolom
 
 /**
  * Kolom template (urutan = urutan di file template). `wajib` = harus ada kolomnya di file.
@@ -438,7 +438,7 @@ export function parseLembarLab(lembar: unknown[][]): HasilParseLembar {
   return { baris, kosongDilewati };
 }
 
-// ─── Bulk import: penilaian baris ─────────────────────────────────────────────
+// Bulk import: penilaian baris
 
 export type KonteksValidasi = {
   /** Kode lab yang sudah ada di database (semua status). */
@@ -542,7 +542,7 @@ export function ringkasImport(
   return r;
 }
 
-// ─── Bulk import: melanjutkan unggahan yang terputus ───────────────────────────
+// Bulk import: melanjutkan unggahan yang terputus
 
 /**
  * Tandai baris yang SUDAH tersimpan oleh unggahan sebelumnya (mis. aplikasi tertutup atau koneksi putus di

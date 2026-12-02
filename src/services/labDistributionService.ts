@@ -111,7 +111,7 @@ function bolehKelola(saya: { uid: string; role: string }, cls: ClassDoc): boolea
   return ASISTEN_UJI && saya.role === 'asisten' && cls.asistenIds.includes(saya.uid);
 }
 
-// ── Instance Firebase kedua untuk membuat akun ────────────────────────────────
+// Instance Firebase kedua untuk membuat akun
 
 const APP_IMPORT = 'ppk-import-akun';
 
@@ -121,7 +121,7 @@ async function appImport(): Promise<ReactNativeFirebase.FirebaseApp> {
   return initializeApp(getApp().options, APP_IMPORT);
 }
 
-// ── SRS-40: import praktikan ──────────────────────────────────────────────────
+// SRS-40: import praktikan
 
 /** NIM sudah dipakai praktikan lain? (query yang diizinkan rules untuk asisten: role + limit kecil). */
 async function nimTerpakai(nim: string): Promise<boolean> {
@@ -235,7 +235,7 @@ export async function importPraktikan(input: {
   return ringkas(results);
 }
 
-// ── SRS-41: distribusi Asprak ─────────────────────────────────────────────────
+// SRS-41: distribusi Asprak
 
 async function cariAsprak(email: string): Promise<string | null> {
   const snap = await getDocs(
@@ -286,7 +286,7 @@ export async function distribusiAsprak(input: {
   return ringkas(results);
 }
 
-// ── SRS-41: pindah anggota ────────────────────────────────────────────────────
+// SRS-41: pindah anggota
 
 export type JenisAnggota = 'praktikan' | 'asprak';
 
@@ -363,7 +363,7 @@ export async function pindahAnggota(input: {
   return ringkas(results);
 }
 
-// ── Data baca (read-only) ─────────────────────────────────────────────────────
+// Data baca (read-only)
 
 /** Semua kelas satu mata kuliah, urut kode A–E. Hanya membaca; tidak menulis apa pun. */
 export async function ambilKelasPraktikum(praktikum: string): Promise<ClassDoc[]> {
@@ -386,7 +386,7 @@ export async function ambilKelasPraktikum(praktikum: string): Promise<ClassDoc[]
     .sort((a, b) => (a.kode ?? a.namaKelas).localeCompare(b.kode ?? b.namaKelas));
 }
 
-// ── Template & file ───────────────────────────────────────────────────────────
+// Template & file
 
 // Modul native dimuat saat dipakai, bukan saat file dibaca: dev build lama yang belum memuat modul
 // ini tetap bisa membuka aplikasi (pola yang sama dengan QrScannerPresensi / ExpoCamera).

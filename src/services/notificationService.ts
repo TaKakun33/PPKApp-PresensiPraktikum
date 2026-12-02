@@ -29,7 +29,7 @@ import type { Profile, Session } from '../lib/types';
 import { formatTanggal } from '../utils/format';
 import { waktuWib } from './jadwalService';
 
-// ─── KONFIGURASI FOREGROUND ────────────────────────────────────────────────────
+// KONFIGURASI FOREGROUND
 // Tampilkan notifikasi meski aplikasi sedang aktif di layar (SRS-35).
 
 Notifications.setNotificationHandler({
@@ -42,7 +42,7 @@ Notifications.setNotificationHandler({
   }),
 });
 
-// ─── TIPE ─────────────────────────────────────────────────────────────────────
+// TIPE
 
 /** Dokumen di koleksi pushTokens/{uid}. */
 export type PushTokenDoc = {
@@ -161,7 +161,7 @@ export function navigasiDariNotif(data: NotifData | undefined, role: Profile['ro
   }
 }
 
-// ─── REGISTRASI TOKEN — SRS-34 ────────────────────────────────────────────────
+// REGISTRASI TOKEN — SRS-34
 
 /**
  * Cek dan minta izin notifikasi sistem (dipakai push notification maupun pengingat lokal).
@@ -251,7 +251,7 @@ export async function daftarkanPushToken(
   return token;
 }
 
-// ─── PENGIRIMAN NOTIFIKASI — SRS-35 ───────────────────────────────────────────
+// PENGIRIMAN NOTIFIKASI — SRS-35
 
 /**
  * Kirim push notification ke beberapa pengguna (berdasarkan uid).
@@ -346,7 +346,7 @@ export async function kirimNotifikasi(
   }
 }
 
-// ─── KOTAK MASUK NOTIFIKASI (INBOX) ───────────────────────────────────────────
+// KOTAK MASUK NOTIFIKASI (INBOX)
 
 function toDate(value: unknown): Date {
   if (value && typeof value === 'object' && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
@@ -444,7 +444,7 @@ export async function hapusNotifikasiKedaluwarsa(uid: string, notifIds: string[]
   }
 }
 
-// ─── PENGINGAT JADWAL AKAN DATANG (LOCAL SCHEDULED NOTIFICATIONS) ─────────────
+// PENGINGAT JADWAL AKAN DATANG (LOCAL SCHEDULED NOTIFICATIONS)
 // Menjadwalkan pengingat lokal di perangkat praktikan untuk setiap sesi `belum_dibuka`:
 //   - H-1 (24 jam sebelum sesi mulai)
 //   - 30 menit sebelum sesi mulai
