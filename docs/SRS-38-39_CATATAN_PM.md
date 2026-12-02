@@ -7,9 +7,11 @@ Branch: `feat/aslab-lab-management`. Dokumen ini melengkapi `docs/database/KOLEK
   Lab diarsipkan dulu; hanya lab **arsip** yang bisa dihapus permanen oleh Aslab (rules `delete`). Lab arsip tidak tampil di peta.
 - **SRS-39 Bulk/single insert lab**: tambah satu lab (form) dan Bulk Lab (template `.xlsx` → preview semua baris →
   edit / lengkapi / terima / tolak → konfirmasi → hasil per baris). Bulk lab terpisah dari bulk praktikan dan Asprak.
-  Mata kuliah diisi di kolom `mata_kuliah` pada tiap baris (satu lab boleh banyak mata kuliah, dipisah `;`), jadi satu file
-  bisa memuat lab untuk beberapa mata kuliah. Brief dosen menyebut "berdasarkan satu mata kuliah": file dengan satu mata kuliah
-  di semua baris tetap valid.
+  Kolom `mata_kuliah` bersifat **opsional** (revisi): lab adalah ruangan fisik (B, C, D, AP) yang dipakai banyak mata kuliah
+  (lihat sheet Jadwal Praktikum). Dikosongkan = ruangan tidak dibatasi; diisi (dipisah `;`) = sesi di lab itu hanya untuk mata
+  kuliah yang tercantum. Brief dosen menyebut "berdasarkan satu mata kuliah": file dengan satu mata kuliah di semua baris tetap valid.
+  CATATAN: selama `labMendukungKelas()` di `firestore.rules` masih ada, mengisi mata kuliah tetap membatasi sesi. Usulan ke PM:
+  longgarkan/hapus aturan itu dan simpan `labId` pada kelas (`classes`).
 - **Arsip**: lab arsip tetap terbaca (sesi lama, peta, presensi), tetapi **ditolak server** untuk jadwal sesi baru dan
   perubahan jadwal (`labAktif()` di `firestore.rules`; `sessionService` menolak lebih awal dengan pesan ramah).
   Sesi yang sudah dijadwalkan di lab itu tetap bisa dibuka/ditutup.

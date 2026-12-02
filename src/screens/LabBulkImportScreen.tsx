@@ -302,7 +302,7 @@ export default function LabBulkImportScreen() {
           <Langkah
             nomor={2}
             judul="Isi data lab"
-            isi={`Hapus baris contoh. Maksimal ${BATAS_LAB.barisImportMaks} baris, ukuran file maksimal 1 MB. Kolom wajib: kode, nama, kapasitas, latitude, longitude, radius, mata_kuliah. Satu lab boleh punya banyak mata kuliah: pisahkan dengan titik koma (;), mis. Basis Data; Pemrograman Web.`}
+            isi={`Hapus baris contoh. Maksimal ${BATAS_LAB.barisImportMaks} baris, ukuran file maksimal 1 MB. Kolom wajib: kode, nama, kapasitas, latitude, longitude, radius. Kolom mata_kuliah opsional: kosongkan bila ruangan dipakai semua mata kuliah, atau isi beberapa dengan titik koma (;), mis. Basis Data; Pemrograman Web.`}
           />
           <Langkah nomor={3} judul="Unggah file" isi="Format .xlsx (disarankan), .xls, atau .csv. Hasil baca ditampilkan sebagai preview." />
           <PrimaryButton

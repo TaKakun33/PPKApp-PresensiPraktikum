@@ -169,8 +169,9 @@ export function parseAngka(masukan: string): number | null {
 
 /**
  * Validasi isian lab.
- * - mode `tambah`: kode & mata kuliah wajib; kode harus huruf besar/angka (1–10).
- * - mode `ubah`  : kode tidak diperiksa ulang (tidak bisa diubah); mata kuliah boleh kosong (lab lama).
+ * - mode `tambah`: kode wajib dan harus huruf besar/angka (1–10). Mata kuliah OPSIONAL: lab adalah ruangan
+ *   fisik yang bisa dipakai mata kuliah mana pun; kosong = tidak dibatasi.
+ * - mode `ubah`  : kode tidak diperiksa ulang (tidak bisa diubah); mata kuliah boleh kosong.
  * Keunikan kode/nama terhadap data lain TIDAK dicek di sini (lihat periksaBarisImport / service).
  */
 export function validasiLab(masukan: LabFormInput, mode: 'tambah' | 'ubah'): HasilValidasi {
@@ -221,9 +222,7 @@ export function validasiLab(masukan: LabFormInput, mode: 'tambah' | 'ubah'): Has
   }
 
   const mk = parseDaftarMataKuliah(masukan.mataKuliah);
-  if (mode === 'tambah' && mk.nama.length === 0) {
-    errors.mataKuliah = 'Isi minimal satu mata kuliah (pisahkan dengan titik koma).';
-  } else if (mk.nama.length > BATAS_LAB.mataKuliahMaks) {
+  if (mk.nama.length > BATAS_LAB.mataKuliahMaks) {
     errors.mataKuliah = `Maksimal ${BATAS_LAB.mataKuliahMaks} mata kuliah per lab.`;
   } else if (mk.nama.some((n) => n.length > BATAS_LAB.namaMataKuliahMaks)) {
     errors.mataKuliah = `Nama mata kuliah maksimal ${BATAS_LAB.namaMataKuliahMaks} karakter.`;
@@ -290,9 +289,9 @@ export function formDariLab(lab: {
 
 /**
  * Kolom template (urutan = urutan di file template). `wajib` = harus ada kolomnya di file.
- * Mata kuliah ada di kolom `mata_kuliah` pada tiap baris: satu lab boleh berelasi dengan banyak mata kuliah
- * (dipisah titik koma, mis. "Basis Data; Pemrograman Web"), jadi satu file bisa memuat lab untuk beberapa
- * mata kuliah sekaligus.
+ * Kolom `mata_kuliah` OPSIONAL (lab = ruangan fisik yang dipakai banyak mata kuliah). Bila diisi, nilainya
+ * dipisah titik koma (mis. "Basis Data; Pemrograman Web") dan dipakai sebagai batasan mata kuliah lab itu;
+ * dikosongkan = ruangan bebas dipakai mata kuliah mana pun. Satu file boleh mencampur baris berisi dan kosong.
  */
 export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boolean; alias: string[] }[] = [
   { field: 'kode', header: 'kode', wajib: true, alias: ['kode', 'kodelab'] },
@@ -316,7 +315,7 @@ export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boole
   {
     field: 'mataKuliah',
     header: 'mata_kuliah',
-    wajib: true,
+    wajib: false,
     alias: ['matakuliah', 'mk', 'matkul', 'praktikum', 'mapel'],
   },
 ];
@@ -329,7 +328,7 @@ export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boole
  */
 export const BARIS_CONTOH_TEMPLATE: ReadonlyArray<ReadonlyArray<string | number>> = [
   ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 50, 10, 'Basis Data; Pemrograman Web'],
-  ['L2', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, '', 'Basis Data'],
+  ['L2', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, '', ''],
 ];
 
 const FIELD_ANGKA: ReadonlySet<FieldLab> = new Set<FieldLab>([

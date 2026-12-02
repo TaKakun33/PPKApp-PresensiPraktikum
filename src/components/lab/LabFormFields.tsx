@@ -156,11 +156,11 @@ export default function LabFormFields({
         keyboardType="number-pad"
       />
       <FieldInput
-        label="Mata kuliah"
+        label="Mata kuliah (opsional)"
         value={value.mataKuliah}
         onChangeText={(v) => onChange('mataKuliah', v)}
         error={errors.mataKuliah}
-        hint="Satu lab boleh dipakai beberapa mata kuliah: pisahkan dengan titik koma. Contoh: Praktikum Jaringan; Pemrograman Web"
+        hint="Lab adalah ruangan fisik. Kosongkan bila boleh dipakai mata kuliah mana pun. Jika diisi, sesi di lab ini hanya untuk mata kuliah yang tercantum (pisahkan dengan titik koma)."
         autoCapitalize="words"
         multiline
       />

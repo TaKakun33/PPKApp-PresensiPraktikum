@@ -134,13 +134,19 @@ test('validasiLab menolak nilai di luar batas', () => {
     [{ radiusMeter: '201' }, 'radiusMeter'],
     [{ graceMenit: '121' }, 'graceMenit'],
     [{ graceMenit: '-1' }, 'graceMenit'],
-    [{ mataKuliah: '' }, 'mataKuliah'],
   ];
   for (const [ekstra, field] of kasus) {
     const { errors, data } = validasiLab(formValid(ekstra), 'tambah');
     assert.ok(errors[field], `harus error pada ${field} untuk ${JSON.stringify(ekstra)}`);
     assert.equal(data, null);
   }
+});
+
+test('validasiLab (tambah) membolehkan mata kuliah kosong (lab = ruangan fisik)', () => {
+  const { errors, data } = validasiLab(formValid({ mataKuliah: '' }), 'tambah');
+  assert.deepEqual(errors, {});
+  assert.deepEqual(data.mataKuliah, []);
+  assert.deepEqual(data.mataKuliahIds, []);
 });
 
 test('validasiLab (ubah) tidak memeriksa kode dan membolehkan mata kuliah kosong', () => {
@@ -180,8 +186,8 @@ test('parseLembarLab melempar pesan jelas untuk file bermasalah', () => {
   assert.throws(() => parseLembarLab([]), /File kosong/);
   assert.throws(() => parseLembarLab([['kode', 'nama']]), /Kolom wajib tidak ditemukan/);
   assert.throws(
-    () => parseLembarLab([header.slice(0, -1), ['B1', 'Lab', '', 30, 1, 1, 40, '']]),
-    /Kolom wajib tidak ditemukan: mata_kuliah/,
+    () => parseLembarLab([header.filter((h) => h !== 'radius'), ['B1', 'Lab', '', 30, 1, 1, '']]),
+    /Kolom wajib tidak ditemukan: radius/,
   );
   assert.throws(() => parseLembarLab([header]), /Tidak ada baris data/);
   const banyak = [header, ...Array.from({ length: BATAS_LAB.barisImportMaks + 1 }, (_, i) => [`K${i}`, `Lab ${i}`, '', 10, 1, 1, 20, ''])];
@@ -236,7 +242,16 @@ test('periksaBarisImport: mata kuliah dibaca per baris dan boleh banyak', () => 
   assert.deepEqual(hasil.get(baris[1].id).data.mataKuliahIds, ['jaringan']);
 });
 
-test('periksaBarisImport: baris tanpa mata kuliah atau dengan terlalu banyak mata kuliah tidak valid', () => {
+test('parseLembarLab menerima file tanpa kolom mata_kuliah (opsional)', () => {
+  const { baris } = parseLembarLab([header.filter((h) => h !== 'mata_kuliah'), ['B', 'Lab B', '', 40, -7.05, 110.44, 50, '']]);
+  assert.equal(baris.length, 1);
+  assert.equal(baris[0].input.mataKuliah, '');
+  const hasil = periksaBarisImport(baris, kosong);
+  assert.equal(hasil.get(baris[0].id).valid, true);
+  assert.deepEqual(hasil.get(baris[0].id).data.mataKuliahIds, []);
+});
+
+test('periksaBarisImport: baris tanpa mata kuliah valid, terlalu banyak mata kuliah tidak valid', () => {
   const terlalu = Array.from({ length: BATAS_LAB.mataKuliahMaks + 1 }, (_, i) => `MK ${i}`).join('; ');
   const baris = barisDari([
     ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '', ''],
@@ -244,7 +259,7 @@ test('periksaBarisImport: baris tanpa mata kuliah atau dengan terlalu banyak mat
     ['B3', 'Lab Tiga', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
   ]);
   const hasil = periksaBarisImport(baris, kosong);
-  assert.match(hasil.get(baris[0].id).errors.mataKuliah, /minimal satu mata kuliah/);
+  assert.equal(hasil.get(baris[0].id).valid, true);
   assert.match(hasil.get(baris[1].id).errors.mataKuliah, /Maksimal 10 mata kuliah/);
   assert.equal(hasil.get(baris[2].id).valid, true);
 });

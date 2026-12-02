@@ -65,12 +65,12 @@ export function buatWorkbookTemplateLab(): XLSX.WorkBook {
     ['grace_menit', 'tidak', `Toleransi keterlambatan (menit, 0–${BATAS_LAB.graceMaks}). Kosongkan untuk default.`],
     [
       'mata_kuliah',
-      'ya',
-      `Satu atau lebih mata kuliah, pisahkan dengan titik koma (;), mis. Basis Data; Pemrograman Web. Maksimal ${BATAS_LAB.mataKuliahMaks} per lab, tiap nama maksimal ${BATAS_LAB.namaMataKuliahMaks} karakter.`,
+      'tidak',
+      `Opsional. Lab adalah ruangan fisik yang boleh dipakai mata kuliah mana pun, jadi kosongkan bila tidak ada pembatasan. Bila diisi, pisahkan dengan titik koma (;), mis. Basis Data; Pemrograman Web; sesi di lab ini hanya untuk mata kuliah yang tercantum. Maksimal ${BATAS_LAB.mataKuliahMaks} per lab, tiap nama maksimal ${BATAS_LAB.namaMataKuliahMaks} karakter.`,
     ],
     [''],
     [`Maksimal ${BATAS_LAB.barisImportMaks} baris data per file. Hapus dua baris contoh sebelum mengunggah (baris contoh yang tidak diubah akan ditolak aplikasi).`],
-    ['Satu file boleh memuat lab untuk beberapa mata kuliah: setiap baris mengisi mata kuliahnya sendiri di kolom mata_kuliah.'],
+    ['Kolom mata_kuliah boleh dikosongkan pada sebagian atau semua baris (contoh baris kedua dikosongkan).'],
     ['Setiap baris akan ditinjau (edit / terima / tolak) di aplikasi sebelum disimpan.'],
   ]);
   petunjuk['!cols'] = [{ wch: 14 }, { wch: 8 }, { wch: 90 }];

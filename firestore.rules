@@ -332,7 +332,7 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey))
         && getAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey)).data.kode == kode
         && request.resource.data.status == 'aktif'
-        && request.resource.data.mataKuliah.size() >= 1
+        // Mata kuliah opsional: lab = ruangan fisik; daftar kosong berarti tidak dibatasi (lihat labMendukungKelas).
         && labDataValid(request.resource.data)
         && request.resource.data.dibuatOleh == request.auth.uid
         && request.resource.data.dibuatPada == request.time

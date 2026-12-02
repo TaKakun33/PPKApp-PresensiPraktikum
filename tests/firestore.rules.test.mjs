@@ -346,13 +346,17 @@ test('Aslab dapat membuat lab baru yang valid', async () => {
   assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).data().status, 'aktif');
 });
 
+test('Aslab dapat membuat lab tanpa mata kuliah (ruangan bebas dipakai semua mata kuliah)', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'KOS1', { mataKuliah: [], mataKuliahIds: [] }));
+});
+
 test('Aslab tidak dapat membuat lab dengan data tidak valid', async () => {
   const db = dbFor(ASLAB_UID);
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD1', { lat: 91 }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD2', { radiusMeter: 5 }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD3', { radiusMeter: 500 }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD4', { kapasitas: 0 }));
-  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD5', { mataKuliah: [], mataKuliahIds: [] }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD6', { mataKuliahIds: [] }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD7', { graceMenit: 999 }));
   await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD8', { status: 'arsip' }));
