@@ -27,6 +27,10 @@ function ikonUntukNotif(data: NotifData): IoniconsName {
       return 'calendar-outline';
     case 'izin':
       return 'document-text-outline';
+    case 'tagihan':
+      return 'receipt-outline';
+    case 'riwayat-pembayaran':
+      return 'card-outline';
     default:
       return 'notifications-outline';
   }
@@ -40,6 +44,10 @@ function labelTujuan(data: NotifData): string | null {
       return 'Lihat jadwal';
     case 'izin':
       return 'Buka halaman izin';
+    case 'tagihan':
+      return 'Lihat tagihan denda';
+    case 'riwayat-pembayaran':
+      return 'Lihat riwayat pembayaran';
     default:
       return null;
   }
@@ -58,7 +66,7 @@ export default function NotificationsScreen() {
       <View style={styles.infoBanner}>
         <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
         <Text style={styles.infoBannerText}>
-          Notifikasi biasa terhapus otomatis setelah {RETENSI_NOTIF_HARI} hari. Notifikasi penting dari asisten tetap disimpan.
+          Notifikasi biasa terhapus otomatis setelah {RETENSI_NOTIF_HARI} hari. Notifikasi penting (jadwal, izin, tagihan &amp; pembayaran) tetap disimpan.
         </Text>
       </View>
 
@@ -88,7 +96,7 @@ export default function NotificationsScreen() {
           <EmptyState
             icon="notifications-off-outline"
             title="Belum ada notifikasi"
-            message="Notifikasi jadwal sesi, pengingat praktikum, pembukaan sesi, dan status izin akan muncul di sini."
+            message="Notifikasi jadwal sesi, pengingat praktikum, status izin, serta tagihan dan pembayaran denda akan muncul di sini."
           />
         }
         renderItem={({ item }: { item: NotifItem }) => {

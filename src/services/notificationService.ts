@@ -84,9 +84,11 @@ export const RETENSI_NOTIF_MS = RETENSI_NOTIF_HARI * 24 * 60 * 60 * 1000;
 
 /** Data notifikasi untuk deep link. Harus sama dengan yang dicek di useNotifikasi & NotificationsScreen. */
 export type NotifData = {
-  layar?: 'detail-sesi' | 'izin' | 'jadwal';
+  layar?: 'detail-sesi' | 'izin' | 'jadwal' | 'tagihan' | 'riwayat-pembayaran';
   id?: string;
-  /** Tandai sebagai notifikasi penting dari asisten (tidak dihapus otomatis setelah 3 hari). */
+  /** Order ID Midtrans terkait (opsional, untuk notifikasi pembayaran). */
+  orderId?: string;
+  /** Tandai sebagai notifikasi penting dari asisten/sistem pembayaran (tidak dihapus otomatis setelah 3 hari). */
   penting?: boolean;
   /** Penanda bahwa notifikasi ini adalah pengingat lokal sebelum jadwal sesi dimulai. */
   pengingat?: boolean;
@@ -140,6 +142,19 @@ export function navigasiDariNotif(data: NotifData | undefined, role: Profile['ro
       return true;
     case 'jadwal':
       router.push(role === 'asisten' ? '/asisten/home' : '/praktikan/home');
+      return true;
+    case 'tagihan':
+      // SRS-46: hanya pemilik tagihan (praktikan) yang dapat membuka halaman detail tagihannya.
+      if (role !== 'praktikan') return false;
+      if (data.id) {
+        router.push({ pathname: '/pembayaran', params: { invoiceId: data.id } } as never);
+      } else {
+        router.push('/pembayaran' as never);
+      }
+      return true;
+    case 'riwayat-pembayaran':
+      if (role !== 'praktikan') return false;
+      router.push('/pembayaran/riwayat' as never);
       return true;
     default:
       return false;
