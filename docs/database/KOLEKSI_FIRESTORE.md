@@ -15,7 +15,8 @@ Klien tidak bisa menulis data yang melanggar aturan tersebut.
 | 1 | `users` | Profil setiap akun (praktikan dan asisten) |
 | 2 | `allowedAssistants` | Daftar email yang boleh mendaftar sebagai asisten |
 | 3 | `nimIndex` | Penjamin NIM tidak dipakai dua akun |
-| 4 | `labs` | Ruangan lab praktikum: Lab B, C, D, dan AP |
+| 4 | `labs` | Master lab praktikum (kode, nama, lokasi, koordinat, radius, mata kuliah, status aktif/arsip) |
+| 4a | `labNames` | Penjamin nama lab tidak kembar (indeks, pola sama dengan `nimIndex`) |
 | 5 | `classes` | Kelas A–E per praktikum, asisten pengampu (maks. 2), dan pesertanya |
 | 5a | `classes/{id}/peserta` | Nama dan NIM praktikan, terpisah untuk setiap kelas |
 | 6 | `sessions` | Jadwal sesi praktikum per kelas |
@@ -55,18 +56,55 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 - **Ditulis oleh:** praktikan saat registrasi, dalam satu batch bersama dokumen `users`.
   Setelah itu dokumen tidak bisa diubah atau dibaca dari aplikasi.
 
-### 4. `labs`: ruangan lab
-- **Fungsi:** daftar ruangan yang boleh dipakai sesi. Form Tambah Sesi menampilkannya sebagai
-  dropdown **Ruangan Lab**, jadi ruangan tidak lagi diketik bebas.
-- **ID dokumen:** kode lab aktif, yaitu `B`, `C`, `D`, `AP`.
-- **Field:** `kode`, `nama` (mis. `Lab B`), `kapasitas`, `lat` (angka, -90 sampai 90),
-  `lng` (angka, -180 sampai 180), `radiusMeter` (angka, 10 sampai 200 meter),
-  `diperbaruiOleh` (UID Firebase Authentication), dan `diperbaruiPada` (timestamp server
-  Firestore). Field lokasi dan audit dapat belum ada sebelum lokasi pertama kali disimpan.
-- **Ditulis oleh:** admin membuat dokumen lewat Firebase Console (lihat bagian *Setup admin*).
-  Asisten dapat memperbarui hanya field lokasi dan audit melalui aplikasi; rules menolak praktikan,
-  perubahan `kode`/`nama`/`kapasitas`, pembuatan dokumen, dan penghapusan. Semua pengguna yang
-  login tetap dapat membaca dokumen lab.
+### 4. `labs`: master lab
+- **Fungsi:** daftar lab yang boleh dipakai jadwal sesi, sekaligus data lokasi untuk presensi dan
+  peta. Arti "lab" (ruangan fisik, kelompok, atau relasi kelas-lab) belum dikunci PM — lihat
+  `docs/SRS-38-39_CATATAN_PM.md`; skema ini tidak mengasumsikannya. Form Tambah Sesi menampilkan lab **aktif** sebagai dropdown **Ruangan Lab**. Dikelola Aslab
+  (SRS-38/39) lewat layar Master Lab, Tambah/Ubah Lab, dan Bulk Lab.
+- **ID dokumen:** kode lab, yaitu huruf besar/angka tanpa spasi, 1–10 karakter (mis. `B`, `C`, `D`,
+  `AP`, `LAB1`). ID tidak bisa diubah dan dokumen yang sudah ada tidak bisa ditimpa.
+- **Field:** `kode`, `nama` (2–60 karakter), `lokasi` (teks, opsional, maks. 120), `kapasitas`
+  (1–500), `lat` (-90..90), `lng` (-180..180), `radiusMeter` (10–200), `mataKuliah` (daftar nama,
+  maks. 10), `mataKuliahIds` (slug tiap mata kuliah, sama polanya dengan `classes.praktikumId`;
+  panjang sama dengan `mataKuliah`), `graceMenit` (toleransi keterlambatan 0–120 menit atau `null`
+  = ikut default global; nilai final dikunci PM pada SRS-44; saat ini hanya disimpan dan dibaca lewat
+  `getLab`/`getLabLocation`, belum dipakai logika presensi), `namaKey` (ID dokumen indeks nama di
+  `labNames`; lab lama yang belum pernah diubah belum punya), `status` (`aktif`/`arsip`),
+  audit `dibuatOleh`, `dibuatPada`, `diperbaruiOleh`, `diperbaruiPada`, serta `diarsipkanOleh` dan
+  `diarsipkanPada` saat diarsipkan. Dokumen lama yang hanya berisi `kode`, `nama`, `kapasitas`
+  (+ koordinat) tetap valid: tanpa `status` dianggap aktif, field lain dianggap belum diatur.
+- **Arsip lalu hapus:** lab diarsipkan dulu; hanya lab berstatus `arsip` yang boleh dihapus permanen oleh Aslab
+  (rules menolak delete untuk lab aktif, Asisten, dan Praktikan). Lab `arsip` tidak tampil di peta. Lab berstatus `arsip` tetap terbaca, tetapi **ditolak server**
+  untuk jadwal sesi baru dan perubahan jadwal (`labAktif()` di `firestore.rules`). Sesi yang sudah
+  dijadwalkan di lab itu tetap bisa dibuka dan ditutup.
+- **Ditulis oleh:** Aslab membuat, mengubah, mengarsipkan, mengaktifkan kembali, dan menghapus (hanya yang arsip) lab. Asisten
+  hanya memperbarui `lat`, `lng`, `radiusMeter` (+ audit) lewat layar Kelola Lokasi Lab; praktikan
+  tidak bisa menulis. Semua pengguna yang login (Asisten, Praktikan, Aslab) dapat membaca.
+- **Relasi mata kuliah:** sesi baru atau perubahan jadwal hanya boleh memakai lab yang mendukung praktikum
+  kelasnya: `classes.praktikumId` harus ada di `labs.mataKuliahIds` (`labMendukungKelas()` di
+  `firestore.rules`). Lab lama tanpa `mataKuliahIds` (atau daftar kosong) dan kelas lama tanpa
+  `praktikumId` tidak dibatasi. Slug dihitung sama di kedua sisi (`slugMataKuliah` di `labSchema.ts` =
+  `slugPraktikum` di `classService.ts`). Form sesi hanya menampilkan lab yang cocok dengan kelas terpilih.
+- **Catatan:** keunikan **kode** dijamin ID dokumen. Keunikan **nama** dijamin server lewat `labNames`
+  (bagian 4a) untuk lab yang punya `namaKey`; aplikasi tetap memeriksa daftar yang dimuat untuk pesan
+  yang ramah dan untuk lab lama yang belum punya indeks.
+
+### 4a. `labNames`: keunikan nama lab
+- **Fungsi:** menjamin satu nama lab hanya dipakai satu lab, juga saat dua Aslab menyimpan nama yang sama
+  bersamaan (pengecekan di aplikasi saja tidak cukup untuk itu). Sama seperti `nimIndex`, nama dijadikan
+  ID dokumen sehingga dokumen yang sama tidak bisa dibuat dua kali.
+- **ID dokumen:** `namaKey` = `n:` + nama yang dirapikan (huruf kecil, spasi tunggal; `/` diganti `∕`),
+  dari `kunciNamaDoc` di `src/utils/labSchema.ts`. Awalan `n:` mencegah ID terlarang Firestore (`.`, `..`).
+- **Field:** `kode` (lab pemilik nama), `dibuatOleh`, `dibuatPada`.
+- **Ditulis oleh:** Aslab, selalu dalam satu batch/transaksi bersama dokumen `labs` yang menunjuknya
+  (`labs.namaKey`): lab baru membuat indeksnya, ganti nama membuat indeks baru dan menghapus yang lama,
+  hapus lab ikut menghapus indeksnya. Dokumen indeks tidak bisa diubah. Hanya Aslab yang bisa membaca.
+- **Batasan:** rules memeriksa bahwa lab dan indeksnya saling menunjuk, tetapi tidak menghitung ulang
+  `namaKey` dari `nama` (normalisasi huruf kecil Unicode bisa berbeda antara klien dan rules). Klien yang
+  tidak memakai `kunciNamaDoc` bisa mengakali keunikan; di luar model ancaman ini (hanya Aslab yang menulis).
+- **Lab lama (backfill):** lab yang dibuat sebelum indeks ada tidak punya `namaKey`. Indeksnya dibuat otomatis
+  saat lab itu diubah lewat layar Ubah Lab. Untuk memasang sekaligus lewat Console: pada tiap lab buat dokumen
+  `labNames/{namaKey}` dengan `kode` dan tambahkan `namaKey` yang sama di dokumen lab-nya.
 
 ### 5. `classes`: kelas praktikum
 - **Fungsi:** mengelompokkan praktikan ke dalam Kelas A–E untuk sebuah praktikum. Kelas menjadi
@@ -176,7 +214,9 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
    `firebase.json`). Indeks `users (role, nim)` dan `users (role, nama)` dibutuhkan untuk
    pencarian praktikan. Cara lain: tempel isi `firestore.rules` di Console → Firestore → Rules,
    dan buat dua indeks itu di Console → Firestore → Indexes.
-2. **Isi koleksi `labs`** di Console → Firestore → *Start collection* `labs`, dengan empat dokumen aktif:
+2. **Isi koleksi `labs`**: cara termudah lewat aplikasi (login sebagai Aslab → Master Lab → Tambah Lab
+   atau Bulk Lab). Alternatif manual di Console → Firestore → *Start collection* `labs`, dengan empat
+   dokumen berikut (field lain bisa dilengkapi Aslab lewat layar Ubah Lab):
 
    | ID dokumen | `kode` (string) | `nama` (string) | `kapasitas` (number) |
    |---|---|---|---|
