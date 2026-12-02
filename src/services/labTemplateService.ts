@@ -48,7 +48,7 @@ export function buatWorkbookTemplateLab(): XLSX.WorkBook {
   const header = KOLOM_TEMPLATE_LAB.map((k) => k.header);
   const data = XLSX.utils.aoa_to_sheet([header, ...BARIS_CONTOH_TEMPLATE.map((baris) => [...baris])]);
   data['!cols'] = [
-    { wch: 8 }, { wch: 22 }, { wch: 24 }, { wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 12 },
+    { wch: 8 }, { wch: 22 }, { wch: 24 }, { wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 30 },
   ];
 
   const petunjuk = XLSX.utils.aoa_to_sheet([
@@ -63,9 +63,14 @@ export function buatWorkbookTemplateLab(): XLSX.WorkBook {
     ['longitude', 'ya', 'Angka -180 sampai 180.'],
     ['radius', 'ya', `Radius presensi dalam meter, ${BATAS_LAB.radiusMin}–${BATAS_LAB.radiusMaks}.`],
     ['grace_menit', 'tidak', `Toleransi keterlambatan (menit, 0–${BATAS_LAB.graceMaks}). Kosongkan untuk default.`],
+    [
+      'mata_kuliah',
+      'ya',
+      `Satu atau lebih mata kuliah, pisahkan dengan titik koma (;), mis. Basis Data; Pemrograman Web. Maksimal ${BATAS_LAB.mataKuliahMaks} per lab, tiap nama maksimal ${BATAS_LAB.namaMataKuliahMaks} karakter.`,
+    ],
     [''],
     [`Maksimal ${BATAS_LAB.barisImportMaks} baris data per file. Hapus dua baris contoh sebelum mengunggah (baris contoh yang tidak diubah akan ditolak aplikasi).`],
-    ['Mata kuliah tidak ada di file ini: pilih satu mata kuliah di aplikasi, berlaku untuk semua lab dalam file.'],
+    ['Satu file boleh memuat lab untuk beberapa mata kuliah: setiap baris mengisi mata kuliahnya sendiri di kolom mata_kuliah.'],
     ['Setiap baris akan ditinjau (edit / terima / tolak) di aplikasi sebelum disimpan.'],
   ]);
   petunjuk['!cols'] = [{ wch: 14 }, { wch: 8 }, { wch: 90 }];

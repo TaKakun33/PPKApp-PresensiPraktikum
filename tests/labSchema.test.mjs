@@ -22,9 +22,9 @@ import {
   parseDaftarMataKuliah,
   parseLembarLab,
   periksaBarisImport,
-  periksaMataKuliahBulk,
   ringkasImport,
   slugMataKuliah,
+  tandaiSudahTersimpan,
   validasiLab,
 } from '../src/utils/labSchema.ts';
 
@@ -161,10 +161,10 @@ const header = KOLOM_TEMPLATE_LAB.map((k) => k.header);
 
 test('parseLembarLab membaca template dan memetakan alias kolom', () => {
   const { baris, kosongDilewati } = parseLembarLab([
-    ['Kode Lab', 'NAMA', 'Alamat', 'Daya Tampung', 'Lintang', 'Bujur', 'Radius Presensi'],
-    ['B1', 'Lab B Satu', 'Gedung B', 30, -7.05, 110.44, 40],
-    ['', '', '', '', '', '', ''],
-    ['B2', 'Lab B Dua', '', 20, '-7,06', '110,45', 30],
+    ['Kode Lab', 'NAMA', 'Alamat', 'Daya Tampung', 'Lintang', 'Bujur', 'Radius Presensi', 'Mata Kuliah'],
+    ['B1', 'Lab B Satu', 'Gedung B', 30, -7.05, 110.44, 40, 'Basis Data; Pemrograman Web'],
+    ['', '', '', '', '', '', '', ''],
+    ['B2', 'Lab B Dua', '', 20, '-7,06', '110,45', 30, 'Jaringan'],
   ]);
   assert.equal(baris.length, 2);
   assert.equal(kosongDilewati, 1);
@@ -172,12 +172,17 @@ test('parseLembarLab membaca template dan memetakan alias kolom', () => {
   assert.equal(baris[0].input.kapasitas, '30');
   assert.equal(baris[1].nomorBaris, 4);
   assert.equal(baris[1].input.lat, '-7,06');
+  assert.equal(baris[0].input.mataKuliah, 'Basis Data; Pemrograman Web');
   assert.equal(baris[0].keputusan, 'menunggu');
 });
 
 test('parseLembarLab melempar pesan jelas untuk file bermasalah', () => {
   assert.throws(() => parseLembarLab([]), /File kosong/);
   assert.throws(() => parseLembarLab([['kode', 'nama']]), /Kolom wajib tidak ditemukan/);
+  assert.throws(
+    () => parseLembarLab([header.slice(0, -1), ['B1', 'Lab', '', 30, 1, 1, 40, '']]),
+    /Kolom wajib tidak ditemukan: mata_kuliah/,
+  );
   assert.throws(() => parseLembarLab([header]), /Tidak ada baris data/);
   const banyak = [header, ...Array.from({ length: BATAS_LAB.barisImportMaks + 1 }, (_, i) => [`K${i}`, `Lab ${i}`, '', 10, 1, 1, 20, ''])];
   assert.throws(() => parseLembarLab(banyak), /Maksimal 200 baris/);
@@ -188,17 +193,16 @@ const barisDari = (rows) => parseLembarLab([header, ...rows]).baris;
 
 test('periksaBarisImport: baris valid, duplikat kode/nama (dalam file dan database)', () => {
   const baris = barisDari([
-    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, ''],
-    ['b1', 'Lab Dua', '', 30, -7.05, 110.44, 40, ''],
-    ['B3', 'lab  satu', '', 30, -7.05, 110.44, 40, ''],
-    ['B4', 'Lab Empat', '', 30, -7.05, 110.44, 40, ''],
-    ['AP', 'Lab Lima', '', 30, -7.05, 110.44, 40, ''],
-    ['B6', 'Lab Ada', '', 30, -7.05, 110.44, 40, ''],
+    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['b1', 'Lab Dua', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['B3', 'lab  satu', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['B4', 'Lab Empat', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['AP', 'Lab Lima', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['B6', 'Lab Ada', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
   ]);
   const hasil = periksaBarisImport(baris, {
     kodeAda: new Set(['AP']),
     namaAda: new Set(['lab ada']),
-    mataKuliah: 'Basis Data',
   });
   const v = (i) => hasil.get(baris[i].id);
   assert.match(v(0).errors.kode, /ganda di dalam file/);
@@ -212,30 +216,44 @@ test('periksaBarisImport: baris valid, duplikat kode/nama (dalam file dan databa
 
 test('periksaBarisImport: menolak salah satu baris kembar menyelesaikan duplikatnya', () => {
   const baris = barisDari([
-    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, ''],
-    ['B1', 'Lab Dua', '', 30, -7.05, 110.44, 40, ''],
+    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+    ['B1', 'Lab Dua', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
   ]);
   baris[1].keputusan = 'ditolak';
-  const hasil = periksaBarisImport(baris, { ...kosong, mataKuliah: 'Basis Data' });
+  const hasil = periksaBarisImport(baris, { ...kosong });
   assert.equal(hasil.get(baris[0].id).valid, true);
 });
 
-test('periksaBarisImport: tanpa mata kuliah semua baris tidak valid', () => {
-  const baris = barisDari([['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '']]);
-  assert.equal(periksaBarisImport(baris, kosong).get(baris[0].id).valid, false);
+test('periksaBarisImport: mata kuliah dibaca per baris dan boleh banyak', () => {
+  const baris = barisDari([
+    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '', 'Basis Data; Pemrograman Web; Jaringan'],
+    ['B2', 'Lab Dua', '', 30, -7.05, 110.44, 40, '', 'Jaringan'],
+  ]);
+  const hasil = periksaBarisImport(baris, kosong);
+  assert.equal(hasil.get(baris[0].id).valid, true);
+  assert.deepEqual(hasil.get(baris[0].id).data.mataKuliah, ['Basis Data', 'Pemrograman Web', 'Jaringan']);
+  assert.deepEqual(hasil.get(baris[0].id).data.mataKuliahIds, ['basis-data', 'pemrograman-web', 'jaringan']);
+  assert.deepEqual(hasil.get(baris[1].id).data.mataKuliahIds, ['jaringan']);
 });
 
-test('periksaMataKuliahBulk: tepat satu nama', () => {
-  assert.equal(periksaMataKuliahBulk('Basis Data'), null);
-  assert.match(periksaMataKuliahBulk(''), /Isi mata kuliah/);
-  assert.match(periksaMataKuliahBulk('A; B'), /satu mata kuliah/);
+test('periksaBarisImport: baris tanpa mata kuliah atau dengan terlalu banyak mata kuliah tidak valid', () => {
+  const terlalu = Array.from({ length: BATAS_LAB.mataKuliahMaks + 1 }, (_, i) => `MK ${i}`).join('; ');
+  const baris = barisDari([
+    ['B1', 'Lab Satu', '', 30, -7.05, 110.44, 40, '', ''],
+    ['B2', 'Lab Dua', '', 30, -7.05, 110.44, 40, '', terlalu],
+    ['B3', 'Lab Tiga', '', 30, -7.05, 110.44, 40, '', 'Basis Data'],
+  ]);
+  const hasil = periksaBarisImport(baris, kosong);
+  assert.match(hasil.get(baris[0].id).errors.mataKuliah, /minimal satu mata kuliah/);
+  assert.match(hasil.get(baris[1].id).errors.mataKuliah, /Maksimal 10 mata kuliah/);
+  assert.equal(hasil.get(baris[2].id).valid, true);
 });
 
 // ─── Baris contoh template ────────────────────────────────────────────────────
 test('baris contoh template yang tidak diubah ditandai tidak valid (SRS-39)', () => {
   assert.equal(BARIS_CONTOH_TEMPLATE.length, 2);
   const baris = barisDari(BARIS_CONTOH_TEMPLATE.map((b) => [...b]));
-  const hasil = periksaBarisImport(baris, { ...kosong, mataKuliah: 'Basis Data' });
+  const hasil = periksaBarisImport(baris, { ...kosong });
   for (const b of baris) {
     const nilai = hasil.get(b.id);
     assert.equal(adalahBarisContohTemplate(b.input), true);
@@ -244,21 +262,23 @@ test('baris contoh template yang tidak diubah ditandai tidak valid (SRS-39)', ()
   }
   // Ditolak = tidak dihitung sebagai tidak valid pada ringkasan.
   baris.forEach((b) => (b.keputusan = 'ditolak'));
-  assert.equal(ringkasImport(baris, periksaBarisImport(baris, { ...kosong, mataKuliah: 'X' })).tidakValid, 0);
+  assert.equal(ringkasImport(baris, periksaBarisImport(baris, { ...kosong })).tidakValid, 0);
 });
 
 test('baris contoh tetap terdeteksi walau angka diketik dengan koma / spasi dan kode huruf kecil', () => {
   const [kode, nama, lokasi, kapasitas] = BARIS_CONTOH_TEMPLATE[0];
-  const input = { ...FORM_LAB_KOSONG, kode: String(kode).toLowerCase(), nama: ` ${nama} `, lokasi, kapasitas: ` ${kapasitas} `, lat: '-7,0516', lng: '110,4381', radiusMeter: '50', graceMenit: '10' };
+  const input = { ...FORM_LAB_KOSONG, kode: String(kode).toLowerCase(), nama: ` ${nama} `, lokasi, kapasitas: ` ${kapasitas} `, lat: '-7,0516', lng: '110,4381', radiusMeter: '50', graceMenit: '10', mataKuliah: 'basis data;  PEMROGRAMAN web' };
   assert.equal(adalahBarisContohTemplate(input), true);
+  // Mata kuliah diganti = bukan contoh lagi.
+  assert.equal(adalahBarisContohTemplate({ ...input, mataKuliah: 'Jaringan' }), false);
 });
 
 test('baris contoh yang sudah diedit (kode atau koordinat berbeda) bukan contoh lagi', () => {
   const baris = barisDari([
-    ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 60, 10], // radius diubah
-    ['LAB9', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, ''], // kode diubah
+    ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 60, 10, 'Basis Data; Pemrograman Web'], // radius diubah
+    ['LAB9', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, '', 'Basis Data'], // kode diubah
   ]);
-  const hasil = periksaBarisImport(baris, { ...kosong, mataKuliah: 'Basis Data' });
+  const hasil = periksaBarisImport(baris, { ...kosong });
   for (const b of baris) {
     assert.equal(adalahBarisContohTemplate(b.input), false);
     assert.equal(hasil.get(b.id).valid, true);
@@ -267,11 +287,68 @@ test('baris contoh yang sudah diedit (kode atau koordinat berbeda) bukan contoh 
 
 test('contoh template sendiri lolos validasiLab (jadi hanya ditolak karena berstatus contoh)', () => {
   for (const contoh of BARIS_CONTOH_TEMPLATE) {
-    const [kode, nama, lokasi, kapasitas, lat, lng, radius, grace] = contoh;
+    const [kode, nama, lokasi, kapasitas, lat, lng, radius, grace, mk] = contoh;
     const { errors } = validasiLab(
-      { kode, nama, lokasi, kapasitas: String(kapasitas), lat: String(lat), lng: String(lng), radiusMeter: String(radius), mataKuliah: 'X', graceMenit: String(grace) },
+      { kode, nama, lokasi, kapasitas: String(kapasitas), lat: String(lat), lng: String(lng), radiusMeter: String(radius), mataKuliah: String(mk), graceMenit: String(grace) },
       'tambah',
     );
     assert.deepEqual(errors, {});
   }
+});
+
+// ─── Melanjutkan unggahan yang terputus ──────────────────────────────────────
+
+const barisLanjutan = (kode, ekstra = {}) => ({
+  id: `baris-${kode}`,
+  nomorBaris: 2,
+  input: formValid({ kode, nama: `Lab ${kode}`, mataKuliah: 'Basis Data', ...ekstra }),
+  keputusan: 'menunggu',
+});
+
+test('tandaiSudahTersimpan: baris yang sudah tersimpan diberi hasil sukses, sisanya tidak disentuh', () => {
+  const daftar = [barisLanjutan('AB1'), barisLanjutan('AB2')];
+  const { baris, jumlah } = tandaiSudahTersimpan(daftar, (d) => d.kode === 'AB1');
+  assert.equal(jumlah, 1);
+  assert.equal(baris[0].hasil?.status, 'sukses');
+  assert.equal(baris[0].keputusan, 'diterima');
+  assert.equal(baris[1].hasil, undefined);
+  assert.equal(baris[1].keputusan, 'menunggu');
+});
+
+test('tandaiSudahTersimpan: baris sudah-tersimpan tidak lagi dihitung sebagai kode terdaftar / perlu diperbaiki', () => {
+  const daftar = [barisLanjutan('AB1')];
+  const konteks = { kodeAda: new Set(['AB1']), namaAda: new Set(['lab ab1']) };
+  // Tanpa penandaan: dianggap duplikat database.
+  assert.equal(periksaBarisImport(daftar, konteks).get('baris-AB1').valid, false);
+  const { baris } = tandaiSudahTersimpan(daftar, () => true);
+  const r = ringkasImport(baris, periksaBarisImport(baris, konteks));
+  assert.equal(r.sukses, 1);
+  assert.equal(r.tidakValid, 0);
+});
+
+test('tandaiSudahTersimpan: baris tidak valid, baris contoh template, dan baris yang sudah punya hasil dilewati', () => {
+  const tidakValid = barisLanjutan('AB3', { kapasitas: '' });
+  const [k1, k2] = BARIS_CONTOH_TEMPLATE;
+  const contoh = {
+    id: 'contoh',
+    nomorBaris: 3,
+    input: {
+      ...FORM_LAB_KOSONG,
+      kode: String(k1[0]), nama: String(k1[1]), lokasi: String(k1[2]), kapasitas: String(k1[3]),
+      lat: String(k1[4]), lng: String(k1[5]), radiusMeter: String(k1[6]), graceMenit: String(k1[7]), mataKuliah: String(k1[8]),
+    },
+    keputusan: 'menunggu',
+  };
+  const sudahAdaHasil = { ...barisLanjutan('AB4'), hasil: { status: 'gagal', pesan: 'x' } };
+  assert.ok(k2);
+  const { baris, jumlah } = tandaiSudahTersimpan([tidakValid, contoh, sudahAdaHasil], () => true);
+  assert.equal(jumlah, 0);
+  assert.equal(baris[2].hasil?.status, 'gagal');
+});
+
+test('tandaiSudahTersimpan: kode kembar dalam file hanya dikenali satu kali', () => {
+  const daftar = [barisLanjutan('AB1'), { ...barisLanjutan('AB1'), id: 'baris-kembar' }];
+  const { baris, jumlah } = tandaiSudahTersimpan(daftar, () => true);
+  assert.equal(jumlah, 1);
+  assert.equal(baris[1].hasil, undefined);
 });

@@ -17,7 +17,6 @@ import {
 } from 'react-native';
 import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
-import FieldInput from '../components/lab/FieldInput';
 import LabFormFields from '../components/lab/LabFormFields';
 import ConfirmModal from '../components/ConfirmModal';
 import EmptyState from '../components/EmptyState';
@@ -30,6 +29,7 @@ import {
   createLabsBulk,
   konteksDuplikat,
   subscribeLabAdmin,
+  sudahTersimpanOlehSaya,
   type LabAdmin,
 } from '../services/labManagementService';
 import { bagikanTemplateLab, pilihDanBacaFileLab } from '../services/labTemplateService';
@@ -39,9 +39,8 @@ import {
   LABEL_FIELD_LAB,
   normalisasiKode,
   periksaBarisImport,
-  periksaMataKuliahBulk,
-  parseDaftarMataKuliah,
   ringkasImport,
+  tandaiSudahTersimpan,
   type BarisImportLab,
   type FieldLab,
   type LabFormInput,
@@ -84,9 +83,6 @@ export default function LabBulkImportScreen() {
   const [retryKey, setRetryKey] = useState(0);
 
   const [baris, setBaris] = useState<BarisImportLab[] | null>(null);
-  // Satu unggahan = satu mata kuliah, berlaku untuk semua baris (brief Sprint 4).
-  const [mataKuliah, setMataKuliah] = useState('');
-  const [mkDicoba, setMkDicoba] = useState(false);
   const [namaFile, setNamaFile] = useState('');
   const [kosongDilewati, setKosongDilewati] = useState(0);
   const [pesan, setPesan] = useState<Pesan>(null);
@@ -111,9 +107,7 @@ export default function LabBulkImportScreen() {
     );
   }, [authLoading, role, retryKey]);
 
-  const mkNama = useMemo(() => parseDaftarMataKuliah(mataKuliah).nama[0] ?? '', [mataKuliah]);
-  const mkError = periksaMataKuliahBulk(mataKuliah);
-  const konteks = useMemo(() => ({ ...konteksDuplikat(labs ?? []), mataKuliah: mkNama }), [labs, mkNama]);
+  const konteks = useMemo(() => konteksDuplikat(labs ?? []), [labs]);
   const penilaian = useMemo(
     () => (baris ? periksaBarisImport(baris, konteks) : new Map<string, PenilaianBaris>()),
     [baris, konteks],
@@ -172,19 +166,23 @@ export default function LabBulkImportScreen() {
   };
 
   const unggah = async () => {
-    setMkDicoba(true);
-    if (mkError) {
-      setPesan({ teks: mkError, ok: false });
-      return;
-    }
     setMembaca(true);
     setPesan(null);
     try {
       const hasil = await pilihDanBacaFileLab();
       if (!hasil) return;
-      setBaris(hasil.baris);
+      // Melanjutkan unggahan yang terputus: baris yang isinya persis sama dengan lab yang sudah tersimpan oleh
+      // akun ini ditandai tersimpan dan tidak disimpan ulang (hasil per baris tidak disimpan di perangkat).
+      const lanjutan = tandaiSudahTersimpan(hasil.baris, (data) => sudahTersimpanOlehSaya(labs ?? [], data));
+      setBaris(lanjutan.baris);
       setNamaFile(hasil.namaFile);
       setKosongDilewati(hasil.kosongDilewati);
+      if (lanjutan.jumlah > 0) {
+        setPesan({
+          teks: `${lanjutan.jumlah} baris sudah tersimpan dari unggahan sebelumnya dan tidak akan disimpan ulang.`,
+          ok: true,
+        });
+      }
     } catch (e) {
       setPesan({ teks: getFriendlyError(e, 'File tidak dapat diproses. Coba lagi.'), ok: false });
     } finally {
@@ -304,21 +302,9 @@ export default function LabBulkImportScreen() {
           <Langkah
             nomor={2}
             judul="Isi data lab"
-            isi={`Hapus baris contoh. Maksimal ${BATAS_LAB.barisImportMaks} baris, ukuran file maksimal 1 MB. Kolom wajib: kode, nama, kapasitas, latitude, longitude, radius.`}
+            isi={`Hapus baris contoh. Maksimal ${BATAS_LAB.barisImportMaks} baris, ukuran file maksimal 1 MB. Kolom wajib: kode, nama, kapasitas, latitude, longitude, radius, mata_kuliah. Satu lab boleh punya banyak mata kuliah: pisahkan dengan titik koma (;), mis. Basis Data; Pemrograman Web.`}
           />
-          <Langkah nomor={3} judul="Pilih mata kuliah" isi="Satu unggahan untuk satu mata kuliah. Semua lab dalam file otomatis berelasi dengan mata kuliah ini." />
-          <FieldInput
-            label="Mata kuliah"
-            value={mataKuliah}
-            onChangeText={(v) => {
-              setMataKuliah(v);
-              setPesan(null);
-            }}
-            error={mkDicoba ? (mkError ?? undefined) : undefined}
-            placeholder="Contoh: Praktikum Jaringan"
-            autoCapitalize="words"
-          />
-          <Langkah nomor={4} judul="Unggah file" isi="Format .xlsx (disarankan), .xls, atau .csv. Hasil baca ditampilkan sebagai preview." />
+          <Langkah nomor={3} judul="Unggah file" isi="Format .xlsx (disarankan), .xls, atau .csv. Hasil baca ditampilkan sebagai preview." />
           <PrimaryButton
             label={membaca ? 'Membaca file...' : 'Pilih File'}
             icon="cloud-upload-outline"
@@ -359,10 +345,6 @@ export default function LabBulkImportScreen() {
                   {ringkas.total} baris data
                   {kosongDilewati > 0 ? ` · ${kosongDilewati} baris kosong dilewati` : ''}
                 </Text>
-                <View style={styles.mkChip}>
-                  <Ionicons name="book-outline" size={12} color={colors.primaryText} />
-                  <Text style={styles.mkChipText} numberOfLines={1}>{mkNama}</Text>
-                </View>
               </View>
               <Pressable
                 onPress={() => setKonfirmasiGanti(true)}
@@ -485,7 +467,6 @@ export default function LabBulkImportScreen() {
                   value={draft}
                   onChange={(field: FieldLab, nilai: string) => setDraft((d) => (d ? { ...d, [field]: nilai } : d))}
                   errors={penilaianEditor?.errors ?? {}}
-                  sembunyikanMataKuliah
                 />
               </View>
             ) : null}
@@ -613,6 +594,7 @@ function BarisKartu({
     input.radiusMeter && { icon: 'locate-outline' as IconName, teks: `Radius ${input.radiusMeter} m` },
     input.lat && input.lng && { icon: 'navigate-outline' as IconName, teks: `${input.lat}, ${input.lng}` },
     input.graceMenit && { icon: 'timer-outline' as IconName, teks: `Toleransi ${input.graceMenit} mnt` },
+    input.mataKuliah.trim() && { icon: 'book-outline' as IconName, teks: input.mataKuliah.trim() },
   ].filter((m): m is { icon: IconName; teks: string } => !!m);
 
   const pesanError = penilaian
@@ -663,6 +645,8 @@ function BarisKartu({
       ) : (
         <Text style={styles.metaText}>Data belum diisi</Text>
       )}
+
+      {tersimpan && baris.hasil?.pesan ? <Text style={styles.metaText}>{baris.hasil.pesan}</Text> : null}
 
       {daftarError.length > 0 ? (
         <View style={styles.errorBox}>
@@ -752,18 +736,6 @@ const styles = StyleSheet.create({
   fileInfo: { flex: 1, gap: 3 },
   fileNama: { fontSize: 14, fontFamily: font.bold, color: colors.text },
   fileMeta: text.caption,
-  mkChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 5,
-    marginTop: 2,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primaryTint,
-  },
-  mkChipText: { fontSize: 11, fontFamily: font.semibold, color: colors.primaryText, maxWidth: 160 },
   gantiBtn: {
     alignItems: 'center',
     justifyContent: 'center',

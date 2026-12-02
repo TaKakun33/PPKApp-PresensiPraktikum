@@ -290,8 +290,9 @@ export function formDariLab(lab: {
 
 /**
  * Kolom template (urutan = urutan di file template). `wajib` = harus ada kolomnya di file.
- * Mata kuliah TIDAK ada di template: satu unggahan bulk = satu mata kuliah (dipilih di layar, berlaku untuk
- * semua baris), sesuai brief Sprint 4 "membuat sejumlah laboratorium sekaligus berdasarkan satu mata kuliah".
+ * Mata kuliah ada di kolom `mata_kuliah` pada tiap baris: satu lab boleh berelasi dengan banyak mata kuliah
+ * (dipisah titik koma, mis. "Basis Data; Pemrograman Web"), jadi satu file bisa memuat lab untuk beberapa
+ * mata kuliah sekaligus.
  */
 export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boolean; alias: string[] }[] = [
   { field: 'kode', header: 'kode', wajib: true, alias: ['kode', 'kodelab'] },
@@ -312,17 +313,23 @@ export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boole
     wajib: false,
     alias: ['gracemenit', 'grace', 'toleransi', 'toleransimenit', 'toleransiterlambat'],
   },
+  {
+    field: 'mataKuliah',
+    header: 'mata_kuliah',
+    wajib: true,
+    alias: ['matakuliah', 'mk', 'matkul', 'praktikum', 'mapel'],
+  },
 ];
 
 /**
  * Dua baris contoh fiktif pada template unduhan, urutannya sama dengan KOLOM_TEMPLATE_LAB
- * (kode, nama, lokasi, kapasitas, latitude, longitude, radius, grace_menit). SATU-SATUNYA sumber:
+ * (kode, nama, lokasi, kapasitas, latitude, longitude, radius, grace_menit, mata_kuliah). SATU-SATUNYA sumber:
  * dipakai labTemplateService untuk menulis template dan adalahBarisContohTemplate untuk mendeteksinya
  * saat unggah, jadi keduanya tidak bisa menyimpang.
  */
 export const BARIS_CONTOH_TEMPLATE: ReadonlyArray<ReadonlyArray<string | number>> = [
-  ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 50, 10],
-  ['L2', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, ''],
+  ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 50, 10, 'Basis Data; Pemrograman Web'],
+  ['L2', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, '', 'Basis Data'],
 ];
 
 const FIELD_ANGKA: ReadonlySet<FieldLab> = new Set<FieldLab>([
@@ -340,6 +347,9 @@ function samaDenganContoh(field: FieldLab, nilai: string, contoh: string | numbe
   }
   if (field === 'kode') return normalisasiKode(nilai) === normalisasiKode(String(contoh));
   if (field === 'nama') return kunciNama(nilai) === kunciNama(String(contoh));
+  if (field === 'mataKuliah') {
+    return parseDaftarMataKuliah(nilai).ids.join('|') === parseDaftarMataKuliah(String(contoh)).ids.join('|');
+  }
   return nilai.trim() === String(contoh).trim();
 }
 
@@ -436,20 +446,7 @@ export type KonteksValidasi = {
   kodeAda: ReadonlySet<string>;
   /** Kunci nama (kunciNama) lab yang sudah ada di database. */
   namaAda: ReadonlySet<string>;
-  /** Mata kuliah untuk seluruh baris unggahan ini (satu nama). Wajib bila ingin baris dinyatakan valid. */
-  mataKuliah?: string;
 };
-
-/** Periksa isian mata kuliah bulk: tepat satu nama, panjang dan slug valid. Null bila valid. */
-export function periksaMataKuliahBulk(masukan: string): string | null {
-  const mk = parseDaftarMataKuliah(masukan);
-  if (mk.nama.length === 0) return 'Isi mata kuliah untuk unggahan ini.';
-  if (mk.nama.length > 1) return 'Satu unggahan hanya untuk satu mata kuliah. Gunakan file terpisah untuk mata kuliah lain.';
-  if (mk.nama[0].length > BATAS_LAB.namaMataKuliahMaks) {
-    return `Nama mata kuliah maksimal ${BATAS_LAB.namaMataKuliahMaks} karakter.`;
-  }
-  return null;
-}
 
 export type PenilaianBaris = {
   errors: ErrorLab;
@@ -482,7 +479,7 @@ export function periksaBarisImport(
 
   const hasil = new Map<string, PenilaianBaris>();
   for (const b of daftar) {
-    const { errors, data } = validasiLab({ ...b.input, mataKuliah: konteks.mataKuliah ?? '' }, 'tambah');
+    const { errors, data } = validasiLab(b.input, 'tambah');
     const kode = normalisasiKode(b.input.kode);
     const nama = kunciNama(b.input.nama);
 
@@ -544,4 +541,36 @@ export function ringkasImport(
     }
   }
   return r;
+}
+
+// ─── Bulk import: melanjutkan unggahan yang terputus ───────────────────────────
+
+/**
+ * Tandai baris yang SUDAH tersimpan oleh unggahan sebelumnya (mis. aplikasi tertutup atau koneksi putus di
+ * tengah simpan bulk). Hasil per baris tidak disimpan di perangkat/server, jadi cara melanjutkan adalah
+ * mengunggah file yang sama lagi: baris yang isinya persis sama dengan lab yang sudah tersimpan oleh akun ini
+ * (`sudahTersimpan`, diisi layar dari data lab di database) diberi hasil `sukses` dan tidak disimpan ulang,
+ * sehingga tidak muncul sebagai "kode sudah terdaftar". Baris yang berbeda sedikit pun tetap dinilai biasa.
+ * Kode kembar di dalam file hanya dikenali sekali (kemunculan pertama); yang kedua tetap diperiksa normal.
+ */
+export function tandaiSudahTersimpan(
+  daftar: BarisImportLab[],
+  sudahTersimpan: (data: LabData) => boolean,
+): { baris: BarisImportLab[]; jumlah: number } {
+  const dilihat = new Set<string>();
+  let jumlah = 0;
+  const baris = daftar.map((b) => {
+    if (b.hasil) return b;
+    const { data } = validasiLab(b.input, 'tambah');
+    if (!data || adalahBarisContohTemplate(b.input) || dilihat.has(data.kode)) return b;
+    if (!sudahTersimpan(data)) return b;
+    dilihat.add(data.kode);
+    jumlah += 1;
+    return {
+      ...b,
+      keputusan: 'diterima' as const,
+      hasil: { status: 'sukses' as const, pesan: 'Sudah tersimpan dari unggahan sebelumnya.' },
+    };
+  });
+  return { baris, jumlah };
 }

@@ -229,7 +229,7 @@ export default function LabManagementScreen() {
         title={mengarsipkan ? `Arsipkan Lab ${target?.kode ?? ''}?` : `Aktifkan Lab ${target?.kode ?? ''}?`}
         message={
           mengarsipkan
-            ? 'Lab tidak bisa dipilih untuk jadwal sesi baru atau perubahan jadwal. Data lab dan sesi yang sudah ada tetap tersimpan dan terbaca, dan sesi yang sudah dijadwalkan di lab ini tetap berjalan. Kamu bisa mengaktifkannya kembali kapan saja.'
+            ? 'Lab tidak bisa dipilih untuk jadwal sesi baru atau perubahan jadwal. Data lab dan sesi yang sudah ada tetap tersimpan dan terbaca, dan sesi yang sudah dijadwalkan di lab ini tetap berjalan. Aplikasi belum bisa memeriksa sesi mendatang di lab ini, jadi pastikan dulu dengan Asprak bahwa tidak ada jadwal baru yang masih membutuhkannya. Kamu bisa mengaktifkannya kembali kapan saja.'
             : 'Lab akan kembali muncul sebagai pilihan untuk sesi baru.'
         }
         confirmLabel={sibuk ? 'Memproses...' : mengarsipkan ? 'Arsipkan' : 'Aktifkan'}

@@ -7,7 +7,9 @@ Branch: `feat/aslab-lab-management`. Dokumen ini melengkapi `docs/database/KOLEK
   Lab diarsipkan dulu; hanya lab **arsip** yang bisa dihapus permanen oleh Aslab (rules `delete`). Lab arsip tidak tampil di peta.
 - **SRS-39 Bulk/single insert lab**: tambah satu lab (form) dan Bulk Lab (template `.xlsx` → preview semua baris →
   edit / lengkapi / terima / tolak → konfirmasi → hasil per baris). Bulk lab terpisah dari bulk praktikan dan Asprak.
-  Satu unggahan = satu mata kuliah.
+  Mata kuliah diisi di kolom `mata_kuliah` pada tiap baris (satu lab boleh banyak mata kuliah, dipisah `;`), jadi satu file
+  bisa memuat lab untuk beberapa mata kuliah. Brief dosen menyebut "berdasarkan satu mata kuliah": file dengan satu mata kuliah
+  di semua baris tetap valid.
 - **Arsip**: lab arsip tetap terbaca (sesi lama, peta, presensi), tetapi **ditolak server** untuk jadwal sesi baru dan
   perubahan jadwal (`labAktif()` di `firestore.rules`; `sessionService` menolak lebih awal dengan pesan ramah).
   Sesi yang sudah dijadwalkan di lab itu tetap bisa dibuka/ditutup.
@@ -31,6 +33,24 @@ slot yang sama (SRS-16, Hadrian). Bila PM memutuskan lab = kelompok, aturan bent
 Jika keputusan sudah ada: sesuaikan teks UI (`LabManagementScreen`, `LabFormFields`), label dropdown "Ruangan Lab"
 (`SessionFormScreen`, milik PM/Hadrian), dan satu paragraf ini.
 
+### Keputusan PM yang masih terbuka
+- **Peringatan sesi mendatang saat mengarsipkan lab.** Aslab tidak boleh membaca `sessions`/`labBookings` (rules +
+   tes menegaskannya), jadi aplikasi belum bisa menghitung sesi mendatang di sebuah lab. Sementara, dialog arsip hanya
+   mengingatkan Aslab untuk memastikan ke Asprak. Pilihan: (a) beri Aslab hak baca terbatas ke `labBookings`,
+   (b) tunggu Dashboard Aslab (SRS-42) menyediakan datanya, atau (c) terima peringatan teks saja. Perlu diputuskan bersama Damar.
+
+## Keterbatasan yang diketahui
+- **Bulk lab tidak punya catatan job.** Simpan berjalan satu transaksi per baris, berurutan; hasil per baris hanya ada di
+  layar. Bila aplikasi tertutup di tengah jalan, hasil itu hilang. Cara melanjutkan: unggah file yang SAMA lagi (termasuk isi kolom
+  mata_kuliah). Baris yang isinya persis sama dengan lab yang sudah tersimpan oleh akun yang sama otomatis ditandai
+  "Tersimpan" dan tidak disimpan ulang (`tandaiSudahTersimpan` di `labSchema.ts`); sisanya ditinjau dan disimpan seperti biasa.
+  Baris yang diedit setelah tersimpan, atau lab yang dibuat akun Aslab lain, dianggap data berbeda (muncul sebagai kode/nama terdaftar).
+  Maksimal 200 baris per file, jadi unggah ulang tetap murah. Catatan job tersimpan (resume otomatis) sengaja belum dibuat karena
+  butuh koleksi/rules baru.
+- **Library `xlsx`** dipasang dari tarball resmi SheetJS 0.20.3 (`package.json`), bukan registry npm: versi npm 0.18.5 tidak
+  lagi dirawat dan punya kerentanan yang diketahui (prototype pollution, ReDoS). Setelah `git pull`, jalankan `npm install`
+  (bukan `npm ci`) sekali agar `package-lock.json` ikut diperbarui, lalu commit lock itu. Cek ulang dengan `npm audit`.
+
 ## File di luar kepemilikan Akmal yang disentuh (perlu persetujuan PM — §12)
 `firestore.rules` (`isAslab`, `labDataValid`, aturan `labs`, `labAktif` pada `jadwalValid`), `tabConfig.ts` (`ASLAB_TABS`),
 `RoleGuard.tsx`, `app/index.tsx`, `app/_layout.tsx`, `LoginScreen.tsx`, `RegisterScreen.tsx`, `AuthLoadingGate.tsx`
@@ -41,6 +61,7 @@ menurut praktikum kelas), `serviceUtils.ts` (`withTimeout` menerima callback `on
 `expo-sharing`, `xlsx`, `expo-modules-core` sebagai dependensi langsung karena `labTemplateService.ts` mengimpornya).
 
 ## Belum dikerjakan / bergantung pada anggota lain
+(Poin peringatan sesi mendatang sudah dirangkum di "Daftar keputusan PM" di atas.)
 - `graceMenit` tersimpan per lab dan kini terbaca lewat `getLab`/`getLabLocation`, tetapi belum dipakai logika presensi mana pun;
   kontrak (per lab atau global, arti nilai `null`, penghitungan "terlambat") menunggu SRS-44 (Damar) dan PM.
 - Peringatan "lab ini masih punya sesi mendatang" saat mengarsipkan butuh Aslab boleh membaca `sessions`/`labBookings`.

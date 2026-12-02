@@ -18,8 +18,6 @@ type Props = {
   kodeTerkunci?: boolean;
   /** Tampilkan tombol "Gunakan lokasi saat ini" (GPS perangkat). */
   tampilkanGps?: boolean;
-  /** Sembunyikan isian mata kuliah (editor baris bulk: mata kuliah ditentukan per unggahan). */
-  sembunyikanMataKuliah?: boolean;
 };
 
 export default function LabFormFields({
@@ -28,7 +26,6 @@ export default function LabFormFields({
   errors = {},
   kodeTerkunci = false,
   tampilkanGps = true,
-  sembunyikanMataKuliah = false,
 }: Props) {
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsPesan, setGpsPesan] = useState<{ teks: string; ok: boolean } | null>(null);
@@ -158,17 +155,15 @@ export default function LabFormFields({
         placeholder={`${BATAS_LAB.radiusMin}–${BATAS_LAB.radiusMaks}`}
         keyboardType="number-pad"
       />
-      {sembunyikanMataKuliah ? null : (
-        <FieldInput
-          label="Mata kuliah"
-          value={value.mataKuliah}
-          onChangeText={(v) => onChange('mataKuliah', v)}
-          error={errors.mataKuliah}
-          hint="Satu lab boleh dipakai beberapa mata kuliah: pisahkan dengan titik koma. Contoh: Praktikum Jaringan; Pemrograman Web"
-          autoCapitalize="words"
-          multiline
-        />
-      )}
+      <FieldInput
+        label="Mata kuliah"
+        value={value.mataKuliah}
+        onChangeText={(v) => onChange('mataKuliah', v)}
+        error={errors.mataKuliah}
+        hint="Satu lab boleh dipakai beberapa mata kuliah: pisahkan dengan titik koma. Contoh: Praktikum Jaringan; Pemrograman Web"
+        autoCapitalize="words"
+        multiline
+      />
       <FieldInput
         label="Toleransi keterlambatan (menit, opsional)"
         value={value.graceMenit}
