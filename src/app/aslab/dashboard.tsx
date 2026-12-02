@@ -1,12 +1,12 @@
-// Route sementara (SRS-42 Dashboard Aslab, Damar). Ganti dengan layar dashboard saat siap.
-import AslabSementaraScreen from '../../screens/AslabSementaraScreen';
+// Route Dashboard Aslab (SRS-42). Penjaga peran memastikan hanya peran `aslab` yang dapat mengaksesnya.
+import RoleGuard from '../../navigation/RoleGuard';
+import AslabDashboardScreen from '../../screens/AslabDashboardScreen';
 
 export default function AslabDashboardRoute() {
   return (
-    <AslabSementaraScreen
-      judul="Dashboard"
-      icon="grid-outline"
-      pesan="Dashboard Aslab (SRS-42) sedang dikerjakan. Sementara, kelola lab lewat tab Lab."
-    />
+    <RoleGuard role="aslab">
+      <AslabDashboardScreen />
+    </RoleGuard>
+>>>>>>> origin/main
   );
 }

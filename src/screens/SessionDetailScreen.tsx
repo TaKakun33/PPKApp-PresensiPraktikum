@@ -21,13 +21,16 @@ import { useAuth } from '../context/AuthContext';
 import { getNamaPengguna, isTertunda, labelKelas, pesanFirestore, subscribeClass } from '../services/classService';
 import {
   alasanTidakBisaDibuka,
+  closeSession,
   deleteSession,
   labelTanggal,
   labelWaktu,
   openSession,
+  sesiLupaDitutup,
   subscribeAttendances,
   subscribeMyAttendances,
   subscribeSession,
+  tutupSesiLupaDitutup,
 } from '../services/sessionService';
 import { formatJam } from '../utils/format';
 
@@ -46,7 +49,6 @@ type Hadir = { ada: boolean; waktu: Date | null };
 type Muat = { status: 'loading' } | { status: 'ok'; session: Session | null } | { status: 'error'; message: string };
 // openedAt/closedAt diisi serverTimestamp() oleh service buka/tutup sesi.
 type SessionWaktu = Session & { openedAt?: unknown; closedAt?: unknown };
-// Skema presensi belum final: service PM memakai waktuHadir, attendanceService Damar memakai checkedInAt.
 type AttendanceWaktu = { waktuHadir?: unknown; checkedInAt?: unknown };
 
 // Firestore Timestamp / string ISO -> Date. Nilai lain (mis. serverTimestamp yang belum selesai) -> null.
@@ -167,6 +169,8 @@ export default function SessionDetailScreen() {
   const [deleting, setDeleting] = useState(false);
   const [konfirmasiBuka, setKonfirmasiBuka] = useState(false);
   const [membuka, setMembuka] = useState(false);
+  const [konfirmasiTutup, setKonfirmasiTutup] = useState(false);
+  const [menutup, setMenutup] = useState(false);
   // Detak per 30 detik: tombol Buka Sesi muncul sendiri begitu jam sesi tiba.
   const [, setDetak] = useState(0);
   useEffect(() => {
@@ -232,6 +236,13 @@ export default function SessionDetailScreen() {
     }
   }, [uid, role, id, pengampu]);
 
+  // Sinkronkan sesi dibuka yang sudah melewati batas lupa ditutup (> 1 jam lewat jam selesai).
+  const sessionLupaDitutup = !!session && sesiLupaDitutup(session);
+  useEffect(() => {
+    if (!pengampu || !session || !sessionLupaDitutup) return;
+    void tutupSesiLupaDitutup([session]);
+  }, [pengampu, session, sessionLupaDitutup]);
+
   if (!profile) return <Redirect href="/" />;
 
   const kembali = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -275,7 +286,9 @@ export default function SessionDetailScreen() {
   const milikSaya = profile.role === 'asisten'
     ? pengampu
     : profile.role === 'praktikan' && (profile.kelasIds ?? []).includes(session.kelasId);
-  const presence = describePresence(session, profile.role, milikSaya, hadir, jumlahHadir);
+  const statusTampil = sessionLupaDitutup ? 'ditutup' : session.status;
+  const sessionTampil = sessionLupaDitutup ? { ...session, status: 'ditutup' as const } : session;
+  const presence = describePresence(sessionTampil, profile.role, milikSaya, hadir, jumlahHadir);
   const tone = TONE[presence.tone];
   // ID dokumen tidak ditampilkan; selama nama kelas belum terbaca pakai teks netral.
   const namaKelas = kelas?.id === session.kelasId && kelas.namaKelas ? labelKelas(kelas) : 'Kelas';
@@ -312,9 +325,11 @@ export default function SessionDetailScreen() {
   // Tombol Buka Sesi hanya untuk asisten pengampu, selama sesi belum dibuka dan jam sesinya sudah tiba
   // (belum waktunya / sudah lewat = tidak tampil). Aturan sama dengan tombol Buka sesi di Kelola Sesi.
   const bisaBukaSekarang = pengampu && session.status === 'belum_dibuka' && alasanTidakBisaDibuka(session) === null;
+  const sedangDibukaAktif = pengampu && session.status === 'dibuka' && !sessionLupaDitutup;
+  const bisaLihatRekap = pengampu && (sedangDibukaAktif || statusTampil === 'ditutup');
 
   // Praktikan: tombol Presensi muncul selama sesi dibuka dan dia belum tercatat hadir; membuka tab Presensi.
-  const bisaPresensi = profile.role === 'praktikan' && session.status === 'dibuka' && !hadir.ada;
+  const bisaPresensi = profile.role === 'praktikan' && session.status === 'dibuka' && !sessionLupaDitutup && !hadir.ada;
 
   const bukaSesi = async () => {
     if (membuka) return;
@@ -332,11 +347,25 @@ export default function SessionDetailScreen() {
     }
   };
 
+  const tutupSesi = async () => {
+    if (menutup) return;
+    setMenutup(true);
+    try {
+      await closeSession(session.id, profile.id);
+      setKonfirmasiTutup(false);
+    } catch (e) {
+      setKonfirmasiTutup(false);
+      Alert.alert('Gagal menutup sesi', e instanceof Error ? e.message : 'Gagal menutup sesi.');
+    } finally {
+      setMenutup(false);
+    }
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.hero}>
         <View style={styles.heroCircle} />
-        <StatusBadge status={session.status} />
+        <StatusBadge status={statusTampil} />
         <Text style={styles.title}>{session.praktikum}</Text>
         <Text style={styles.subtitle}>
           {namaKelas} · {labelTanggal(session.tanggal)}
@@ -382,17 +411,49 @@ export default function SessionDetailScreen() {
         ) : null}
       </View>
 
-      {bisaBukaSekarang ? (
+      {bisaBukaSekarang || sedangDibukaAktif || bisaLihatRekap ? (
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Kelola Sesi</Text>
-          <View style={styles.bukaWrap}>
-            <PrimaryButton
-              label="Buka Sesi"
-              onPress={() => setKonfirmasiBuka(true)}
-              disabled={membuka}
-              accessibilityLabel={`Buka sesi ${session.praktikum}`}
-            />
-          </View>
+          {bisaBukaSekarang ? (
+            <View style={styles.bukaWrap}>
+              <PrimaryButton
+                label="Buka Sesi"
+                onPress={() => setKonfirmasiBuka(true)}
+                disabled={membuka}
+                accessibilityLabel={`Buka sesi ${session.praktikum}`}
+              />
+            </View>
+          ) : null}
+          {sedangDibukaAktif ? (
+            <View style={styles.sessionActionsWrap}>
+              <PrimaryButton
+                label="Kelola Presensi & QR"
+                icon="qr-code-outline"
+                onPress={() => router.push({ pathname: '/presensi-manual', params: { sessionId: session.id } })}
+                disabled={menutup}
+                accessibilityLabel={`Kelola presensi sesi ${session.praktikum}`}
+              />
+              <PrimaryButton
+                label="Tutup Sesi"
+                variant="secondary"
+                onPress={() => setKonfirmasiTutup(true)}
+                disabled={menutup}
+                loading={menutup}
+                accessibilityLabel={`Tutup sesi ${session.praktikum}`}
+              />
+            </View>
+          ) : null}
+          {bisaLihatRekap ? (
+            <View style={styles.bukaWrap}>
+              <PrimaryButton
+                label="Lihat Rekap Kehadiran"
+                variant={sedangDibukaAktif ? 'secondary' : 'primary'}
+                icon="list-outline"
+                onPress={() => router.push({ pathname: '/asisten/rekap', params: { sessionId: session.id } })}
+                accessibilityLabel={`Lihat rekap sesi ${session.praktikum}`}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -420,7 +481,7 @@ export default function SessionDetailScreen() {
             </View>
           ) : (
             <Text style={styles.manageNote}>
-              Jadwal terkunci karena sesi sudah dibuka. Buka atau tutup sesi lewat tab Kelola Sesi.
+              Jadwal terkunci karena sesi sudah dibuka.
             </Text>
           )}
         </View>
@@ -434,6 +495,17 @@ export default function SessionDetailScreen() {
         onConfirm={bukaSesi}
         onCancel={() => {
           if (!membuka) setKonfirmasiBuka(false);
+        }}
+      />
+
+      <ConfirmModal
+        visible={konfirmasiTutup}
+        title="Tutup sesi?"
+        message={`Apakah kamu yakin ingin menutup ${session.praktikum}? Sesi yang sudah ditutup tidak dapat dibuka kembali.`}
+        confirmLabel={menutup ? 'Memproses...' : 'Tutup sesi'}
+        onConfirm={tutupSesi}
+        onCancel={() => {
+          if (!menutup) setKonfirmasiTutup(false);
         }}
       />
     </ScrollView>
@@ -509,6 +581,7 @@ const styles = StyleSheet.create({
   },
   timelineText: { ...text.caption },
   bukaWrap: { paddingVertical: 10 },
+  sessionActionsWrap: { paddingVertical: 10, gap: 8 },
   manageRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
   manageButton: {
     flexDirection: 'row',

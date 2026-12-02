@@ -18,10 +18,10 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { PublicRegisterRole } from '../lib/constants';
 import { colors, isDark } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useScrollKeFieldFokus } from '../hooks/useScrollKeFieldFokus';
+import type { PublicRegisterRole } from '../lib/constants';
 import AuthLoadingGate from '../navigation/AuthLoadingGate';
 import {
   PASSWORD_MIN,
@@ -56,9 +56,9 @@ export default function RegisterScreen() {
   if (state.status === 'authenticated') {
     if (state.profile.role === 'asisten') return <Redirect href="/asisten/home" />;
     if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
-    // SRS-38/39: area Aslab dimulai dari Master Lab (sementara sampai Dashboard Aslab SRS-42 tersedia).
-    if (state.profile.role === 'aslab') return <Redirect href={'/aslab/labs' as never} />;
-    return <AuthLoadingGate message="Peran akun tidak dikenali." />;
+    if (state.profile.role === 'aslab') return <Redirect href="/aslab/dashboard" />;
+    return <AuthLoadingGate message="Role profil tidak dikenali." />;
+>>>>>>> origin/main
   }
 
   const clearField = (field: RegisterField) => {

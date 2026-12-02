@@ -20,8 +20,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { colors, isDark } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useScrollKeFieldFokus } from '../hooks/useScrollKeFieldFokus';
-import { getAuthErrorMessage, sendPasswordReset } from '../services/authService';
 import AuthLoadingGate from '../navigation/AuthLoadingGate';
+import { getAuthErrorMessage, sendPasswordReset } from '../services/authService';
 
 
 export default function LoginScreen() {
@@ -44,9 +44,9 @@ export default function LoginScreen() {
   if (state.status === 'authenticated') {
     if (state.profile.role === 'asisten') return <Redirect href="/asisten/home" />;
     if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
-    // SRS-38/39: area Aslab dimulai dari Master Lab (sementara sampai Dashboard Aslab SRS-42 tersedia).
-    if (state.profile.role === 'aslab') return <Redirect href={'/aslab/labs' as never} />;
-    return <AuthLoadingGate message="Peran akun tidak dikenali." />;
+    if (state.profile.role === 'aslab') return <Redirect href="/aslab/dashboard" />;
+    return <AuthLoadingGate message="Role profil tidak dikenali." />;
+>>>>>>> origin/main
   }
 
   const displayedError = error || authError || '';

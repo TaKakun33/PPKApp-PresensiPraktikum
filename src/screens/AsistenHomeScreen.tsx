@@ -2,7 +2,7 @@
 // serta daftar sesi yang diampu dengan kartu model tanggal seperti Home praktikan.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -22,6 +22,7 @@ import {
   labelWaktu,
   sesiLupaDitutup,
   subscribeSessions,
+  tutupSesiLupaDitutup,
   urutkanSesi,
 } from '../services/sessionService';
 import { formatTanggal } from '../utils/format';
@@ -167,6 +168,17 @@ export default function AsistenHomeScreen() {
     () => Object.fromEntries((classes ?? []).map((c) => [c.id, labelKelas(c)])),
     [classes],
   );
+
+  // Sinkronkan sesi dibuka yang sudah lewat > 1 jam dari jadwal selesai agar status di Firestore ikut tertutup.
+  const sessionsRef = useRef<Session[]>([]);
+  useEffect(() => {
+    sessionsRef.current = sessions ?? [];
+  }, [sessions]);
+  const adaSesiLupa = (sessions ?? []).some((item) => sesiLupaDitutup(item));
+  useEffect(() => {
+    if (profile?.role !== 'asisten' || !adaSesiLupa) return;
+    void tutupSesiLupaDitutup(sessionsRef.current);
+  }, [profile?.role, adaSesiLupa]);
 
   if (!profile) return <Redirect href="/" />;
 
