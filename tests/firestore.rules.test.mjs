@@ -675,17 +675,17 @@ test('Lab yang diarsipkan tidak menghentikan sesi yang sudah dijadwalkan di lab 
   }));
 });
 
-test('Aslab tidak dapat membaca atau mengubah classes', async () => {
+test('Aslab dapat membaca classes (Dashboard Aslab, SRS-42) tetapi tidak dapat mengubahnya', async () => {
   const db = dbFor(ASLAB_UID);
-  await assertFails(getDoc(doc(db, 'classes', KELAS_ID)));
-  await assertFails(getDocs(collection(db, 'classes')));
+  await assertSucceeds(getDoc(doc(db, 'classes', KELAS_ID)));
+  await assertSucceeds(getDocs(collection(db, 'classes')));
   await assertFails(updateDoc(doc(db, 'classes', KELAS_ID), { pesertaIds: [PRAKTIKAN_UID] }));
 });
 
-test('Aslab tidak dapat membaca atau mengubah sessions', async () => {
+test('Aslab dapat membaca sessions (Dashboard Aslab, SRS-42) tetapi tidak dapat mengubahnya', async () => {
   const db = dbFor(ASLAB_UID);
-  await assertFails(getDoc(doc(db, 'sessions', SESI_ID)));
-  await assertFails(getDocs(collection(db, 'sessions')));
+  await assertSucceeds(getDoc(doc(db, 'sessions', SESI_ID)));
+  await assertSucceeds(getDocs(collection(db, 'sessions')));
   await assertFails(updateDoc(doc(db, 'sessions', SESI_ID), { status: 'ditutup' }));
 });
 

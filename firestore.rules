@@ -471,11 +471,14 @@ service cloud.firestore {
     //        saran nama praktikum, dan cek jadwal bentrok peserta antarkelas).
     // Tulis: pengampu (peserta, hapus); asisten lain hanya bisa bergabung jika pengampu baru 1.
     match /classes/{classId} {
+      // SRS-42: Aslab boleh MEMBACA kelas (hanya get/list) untuk Dashboard Aslab (jumlah praktikan,
+      // status praktikum per lab). Hak tulis kelas tetap hanya milik Asisten pengampu.
       allow get: if signedIn() && (
         (isPraktikan() && classId in myProfile().get('kelasIds', []))
         || isAsisten()
+        || isAslab()
       );
-      allow list: if isAsisten();
+      allow list: if isAsisten() || isAslab();
 
       allow create: if isAsisten()
         && request.resource.data.keys().hasOnly([
@@ -552,7 +555,8 @@ service cloud.firestore {
       // praktikum yang sedang berlangsung / berikutnya di setiap lab, lintas kelas. Dokumen sesi
       // hanya berisi data jadwal; kode presensi ada di koleksi terpisah (sessionCodes) dan tetap
       // tertutup untuk praktikan.
-      allow read: if hasOperationalRole();
+      // SRS-42: Aslab juga boleh membaca sesi (hanya baca) untuk Dashboard Aslab. Tulis tetap Asisten.
+      allow read: if hasOperationalRole() || isAslab();
 
       allow create: if isAsisten()
         && request.resource.data.keys().hasOnly([
