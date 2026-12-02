@@ -1,7 +1,7 @@
 // Service jadwal: data lab, slot waktu 2 jam, booking lab, dan pemeriksaan bentrok jadwal.
 // Dipisah dari sessionService/classService supaya keduanya bisa memakainya tanpa impor melingkar.
 // Koleksi:
-//   labs        : labs/{kode} = { kode, nama, kapasitas } — diisi admin lewat Firebase Console.
+//   labs        : labs/{kode} = { kode, nama, kapasitas, ... } — dikelola Aslab (SRS-38) atau admin lewat Firebase Console.
 //   labBookings : labBookings/{labKode}_{tanggal}_{slot} = { sessionId, kelasId, labKode, tanggal, slot }
 //                 ID deterministik = satu lab hanya bisa dipakai satu sesi pada slot yang sama
 //                 (dokumen yang sudah ada tidak bisa dibuat lagi; ditegakkan firestore.rules).
@@ -31,6 +31,10 @@ export type LabBooking = {
 
 // ─── Lab ──────────────────────────────────────────────────────────────────────
 
+function daftarSlug(nilai: unknown): string[] {
+  return Array.isArray(nilai) ? nilai.filter((x): x is string => typeof x === 'string') : [];
+}
+
 function urutLab(a: Lab, b: Lab): number {
   // A, B, C, D lalu AP (kode lebih pendek dulu, lalu abjad).
   return a.kode.length - b.kode.length || a.kode.localeCompare(b.kode);
@@ -46,12 +50,17 @@ export function subscribeLabs(
     (snap) =>
       onData(
         snap.docs
+          // SRS-38 (Akmal): lab berstatus 'arsip' tidak ditawarkan untuk sesi baru. Dokumennya tetap
+          // ada, jadi sesi lama dan peta (labActivityService) tetap membaca datanya. Dokumen lama
+          // tanpa field status dianggap aktif. Perlu persetujuan PM (jadwalService dikoordinasikan PM).
+          .filter((d) => (d.data() as { status?: unknown } | undefined)?.status !== 'arsip')
           .map((d) => {
             const data = (d.data() ?? {}) as Partial<Lab>;
             return {
               kode: d.id,
               nama: data.nama ?? `Lab ${d.id}`,
               kapasitas: Number(data.kapasitas ?? 0),
+              mataKuliahIds: daftarSlug(data.mataKuliahIds),
             };
           })
           .sort(urutLab),
@@ -65,7 +74,14 @@ export async function getLab(kode: string): Promise<Lab | null> {
   const snap = await getDoc(doc(db, 'labs', kode));
   if (!snap.exists()) return null;
   const data = (snap.data() ?? {}) as Partial<Lab>;
-  return { kode, nama: data.nama ?? `Lab ${kode}`, kapasitas: Number(data.kapasitas ?? 0) };
+  return {
+    kode,
+    nama: data.nama ?? `Lab ${kode}`,
+    kapasitas: Number(data.kapasitas ?? 0),
+    status: data.status === 'arsip' ? 'arsip' : 'aktif',
+    mataKuliahIds: daftarSlug(data.mataKuliahIds),
+    graceMenit: typeof data.graceMenit === 'number' && Number.isFinite(data.graceMenit) ? data.graceMenit : null,
+  };
 }
 
 // ─── Slot waktu ───────────────────────────────────────────────────────────────

@@ -66,7 +66,16 @@ export function subscribeLabPeta(
   return onSnapshot(
     collection(db, 'labs'),
     { includeMetadataChanges: true },
-    (snap) => onData(snap.docs.map(mapLab).sort(urutLab), { dariCache: snap.metadata.fromCache }),
+    (snap) =>
+      onData(
+        snap.docs
+          // Lab berstatus 'arsip' tidak ditampilkan di peta (marker & lingkaran GPS) untuk semua peran.
+          // Dokumen lama tanpa field status dianggap aktif.
+          .filter((d) => (d.data() as { status?: unknown } | undefined)?.status !== 'arsip')
+          .map(mapLab)
+          .sort(urutLab),
+        { dariCache: snap.metadata.fromCache },
+      ),
     (err: FirestoreError) => onError?.(err),
   );
 }
