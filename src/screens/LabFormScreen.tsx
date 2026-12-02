@@ -43,11 +43,11 @@ export default function LabFormScreen() {
   const [labs, setLabs] = useState<LabAdmin[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
-  const [form, setForm] = useState<LabFormInput>(FORM_LAB_KOSONG);
-  // Nilai formulir terbaru. Tombol GPS memanggil onChange('lat') lalu onChange('lng') berturut-turut
+  // Isian yang sudah diubah pengguna; null = belum diubah (formulir memakai nilai dasar dari lab/kosong).
+  const [formEdit, setFormEdit] = useState<LabFormInput | null>(null);
+  // Nilai formulir terbaru hasil ketikan. Tombol GPS memanggil onChange('lat') lalu onChange('lng') berturut-turut
   // dalam satu tick; tanpa ref, panggilan kedua memakai `form` lama dan menimpa latitude.
-  const formRef = useRef<LabFormInput>(FORM_LAB_KOSONG);
-  const [terisi, setTerisi] = useState(false);
+  const formRef = useRef<LabFormInput | null>(null);
   const [errors, setErrors] = useState<ErrorLab>({});
   const [dicoba, setDicoba] = useState(false);
   const [menyimpan, setMenyimpan] = useState(false);
@@ -66,20 +66,18 @@ export default function LabFormScreen() {
 
   const labUbah = useMemo(() => labs?.find((l) => l.kode === kodeUbah) ?? null, [labs, kodeUbah]);
 
-  // Isi formulir ubah sekali, saat lab ditemukan (jangan menimpa ketikan karena update real-time).
-  useEffect(() => {
-    if (mode === 'ubah' && labUbah && !terisi) {
-      const isi = formDariLab(labUbah);
-      formRef.current = isi;
-      setForm(isi);
-      setTerisi(true);
-    }
-  }, [mode, labUbah, terisi]);
+  // Nilai dasar formulir: mode ubah memakai data lab, mode tambah kosong. Diturunkan saat render (bukan lewat
+  // effect) dan tidak menimpa ketikan pengguna karena formEdit yang terisi diprioritaskan.
+  const formDasar = useMemo(
+    () => (mode === 'ubah' && labUbah ? formDariLab(labUbah) : FORM_LAB_KOSONG),
+    [mode, labUbah],
+  );
+  const form = formEdit ?? formDasar;
 
   const ubahField = (field: FieldLab, nilai: string) => {
-    const baru = { ...formRef.current, [field]: nilai };
+    const baru = { ...(formRef.current ?? form), [field]: nilai };
     formRef.current = baru;
-    setForm(baru);
+    setFormEdit(baru);
     setPesan(null);
     if (dicoba) setErrors(validasiLab(baru, mode).errors);
   };
@@ -87,7 +85,7 @@ export default function LabFormScreen() {
   const simpan = async () => {
     setDicoba(true);
     setPesan(null);
-    const hasil = validasiLab(formRef.current, mode);
+    const hasil = validasiLab(formRef.current ?? form, mode);
     setErrors(hasil.errors);
     if (!hasil.data) {
       setPesan({ teks: 'Periksa kembali isian yang bertanda merah.', status: 'error' });
@@ -113,7 +111,7 @@ export default function LabFormScreen() {
         if (!sudahTersimpan) await createLab(hasil.data, konteks.namaAda);
         setPesan({ teks: `Lab ${hasil.data.kode} berhasil ditambahkan. Kamu bisa menambah lab lain.`, status: 'success' });
         formRef.current = FORM_LAB_KOSONG;
-        setForm(FORM_LAB_KOSONG);
+        setFormEdit(FORM_LAB_KOSONG);
         setErrors({});
         setDicoba(false);
       }

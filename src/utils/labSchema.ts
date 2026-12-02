@@ -326,7 +326,7 @@ export const KOLOM_TEMPLATE_LAB: { field: FieldLab; header: string; wajib: boole
  * dipakai labTemplateService untuk menulis template dan adalahBarisContohTemplate untuk mendeteksinya
  * saat unggah, jadi keduanya tidak bisa menyimpang.
  */
-export const BARIS_CONTOH_TEMPLATE: ReadonlyArray<ReadonlyArray<string | number>> = [
+export const BARIS_CONTOH_TEMPLATE: readonly (readonly (string | number)[])[] = [
   ['L1', 'Lab Contoh Satu', 'Gedung Contoh lt. 1', 40, -7.0516, 110.4381, 50, 10, 'Basis Data; Pemrograman Web'],
   ['L2', 'Lab Contoh Dua', 'Gedung Contoh lt. 2', 30, -7.0518, 110.4383, 40, '', ''],
 ];
