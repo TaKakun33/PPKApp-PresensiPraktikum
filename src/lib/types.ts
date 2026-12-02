@@ -21,8 +21,15 @@ export type ClassDoc = {
   asistenIds: string[]; kode?: KodeKelas; praktikumId?: string;
 };
 
-// Lab praktikum — koleksi "labs", ID dokumen = kode lab (A, B, C, D, AP). Diisi admin.
-export type Lab = { kode: string; nama: string; kapasitas: number };
+// Lab praktikum — koleksi "labs", ID dokumen = kode lab (mis. B, C, D, AP, LAB1). Dikelola Aslab (SRS-38/39).
+// `status` 'arsip' = tidak boleh dipakai untuk jadwal baru; dokumen lama tanpa status dianggap aktif.
+// `mataKuliahIds` = slug praktikum yang didukung lab (sama dengan ClassDoc.praktikumId); kosong/tidak ada = tidak dibatasi.
+// `graceMenit` = toleransi keterlambatan per lab (null = ikut default global); belum dipakai logika presensi,
+// menunggu kontrak SRS-44 (lihat docs/SRS-38-39_CATATAN_PM.md).
+export type Lab = {
+  kode: string; nama: string; kapasitas: number; status?: 'aktif' | 'arsip';
+  mataKuliahIds?: string[]; graceMenit?: number | null;
+};
 
 // Sesi: asistenId = asisten yang membuat sesi; semua pengampu kelas boleh mengelolanya.
 // labKode + slot (1–5, masing-masing tepat 2 jam) wajib untuk sesi baru; ruangan = nama lab.

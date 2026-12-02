@@ -20,10 +20,21 @@ export function getErrorCode(e: unknown): string {
  * Batasi waktu tunggu sebuah promise.
  * Penting untuk Firestore: saat offline, operasi tulis TIDAK gagal, promise-nya menggantung
  * sampai koneksi kembali. Tanpa timeout, tombol kirim akan loading selamanya.
+ *
+ * PERHATIAN: ini hanya MENOLAK promise pembungkus; operasi di dalamnya TIDAK dibatalkan dan bisa saja tetap
+ * berhasil di server. `onTimeout` dipanggil sekali saat batas waktu terlewat, supaya pemanggil bisa memberi
+ * sinyal berhenti ke operasi yang bisa dihentikan (mis. transaksi yang belum mengirim commit) dan/atau memeriksa
+ * hasil sebenarnya sebelum melaporkan "gagal".
  */
-export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(createAppError('app/timeout', 'Waktu tunggu habis.')), ms);
+    const timer = setTimeout(() => {
+      try {
+        onTimeout?.();
+      } finally {
+        reject(createAppError('app/timeout', 'Waktu tunggu habis.'));
+      }
+    }, ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
