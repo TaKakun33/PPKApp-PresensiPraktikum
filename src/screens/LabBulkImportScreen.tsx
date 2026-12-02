@@ -9,13 +9,13 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import FieldInput from '../components/lab/FieldInput';
 import LabFormFields from '../components/lab/LabFormFields';
@@ -75,6 +75,9 @@ function kelompokBaris(b: BarisImportLab, p: PenilaianBaris | undefined): Kelomp
 }
 
 export default function LabBulkImportScreen() {
+  // Dua instance: satu untuk tahap unggah, satu untuk modal edit baris (ScrollView berbeda).
+  const scrollKeyboardUnggah = useAutoScrollKeInput();
+  const scrollKeyboardModal = useAutoScrollKeInput();
   const { role, loading: authLoading } = useAuth();
   const [labs, setLabs] = useState<LabAdmin[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -278,7 +281,8 @@ export default function LabBulkImportScreen() {
   // ── Tahap awal: template + unggah ──────────────────────────────────────────
   if (!baris || !ringkas) {
     return (
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <KeyboardAvoidingView style={styles.container} behavior="padding">
+      <ScrollView {...scrollKeyboardUnggah} style={styles.container} contentContainerStyle={styles.content}>
         <View style={styles.heading}>
           <Text style={styles.title}>Bulk Lab</Text>
           <Text style={styles.subtitle}>
@@ -323,6 +327,7 @@ export default function LabBulkImportScreen() {
           />
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     );
   }
 
@@ -469,9 +474,9 @@ export default function LabBulkImportScreen() {
       <Modal visible={mengedit !== null} animationType="slide" onRequestClose={() => setMengedit(null)}>
         <KeyboardAvoidingView
           style={[styles.container, styles.modal]}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
         >
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <ScrollView {...scrollKeyboardModal} contentContainerStyle={styles.content}>
             <Text style={styles.title}>Edit Baris {mengedit?.nomorBaris}</Text>
             <Text style={styles.subtitle}>Perbaiki atau lengkapi data. Kesalahan diperbarui langsung.</Text>
             {draft ? (

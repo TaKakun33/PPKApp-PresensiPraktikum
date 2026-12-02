@@ -3,7 +3,8 @@
 // terpisah dari bulk (LabBulkImportScreen). Validasi: utils/labSchema.validasiLab.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import LabFormFields from '../components/lab/LabFormFields';
 import EmptyState from '../components/EmptyState';
@@ -33,6 +34,7 @@ import {
 type Pesan = { teks: string; status: 'success' | 'pending' | 'error' };
 
 export default function LabFormScreen() {
+  const scrollKeyboard = useAutoScrollKeInput();
   const { kode: kodeParam } = useLocalSearchParams<{ kode?: string }>();
   const kodeUbah = typeof kodeParam === 'string' && kodeParam ? kodeParam : null;
   const mode = kodeUbah ? 'ubah' : 'tambah';
@@ -143,11 +145,11 @@ export default function LabFormScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
+        {...scrollKeyboard}
         style={styles.container}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.heading}>
           <Text style={styles.title}>{mode === 'ubah' ? `Ubah Lab ${kodeUbah}` : 'Tambah Lab'}</Text>

@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import PrimaryButton from '../components/PrimaryButton';
@@ -86,6 +87,7 @@ function PasswordField({
 export default function ProfileScreen() {
   const { profile } = useAuth();
   const insets = useSafeAreaInsets();
+  const scrollKeyboard = useAutoScrollKeInput();
 
   const [nama, setNama] = useState(profile?.nama ?? '');
   const [savingName, setSavingName] = useState(false);
@@ -153,9 +155,9 @@ export default function ProfileScreen() {
   return (
     <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
+        {...scrollKeyboard}
         style={styles.flex}
         contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom + 16, 32) }]}
-        keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
         {/* Ringkasan akun */}

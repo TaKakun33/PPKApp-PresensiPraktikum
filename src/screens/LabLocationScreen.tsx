@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
@@ -57,6 +59,7 @@ function displayValue(value: number | null, suffix = ''): string {
 }
 
 export default function LabLocationScreen() {
+  const scrollKeyboard = useAutoScrollKeInput();
   const { role, loading: authLoading } = useAuth();
   const [labs, setLabs] = useState<LabLocation[] | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<LabCode, LabDraft>>>({});
@@ -280,10 +283,11 @@ export default function LabLocationScreen() {
   return (
     <>
       {screenHeader}
+      <KeyboardAvoidingView style={styles.container} behavior="padding">
       <ScrollView
+        {...scrollKeyboard}
         style={styles.container}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.heading}>
           <Text style={styles.title}>Pengelolaan Lokasi Lab</Text>
@@ -407,6 +411,7 @@ export default function LabLocationScreen() {
           );
         })}
       </ScrollView>
+      </KeyboardAvoidingView>
     </>
   );
 }

@@ -1,7 +1,7 @@
 // STUB dari PM - pemilik: Naufal (feat/assistant-session-recap). Boleh diganti total,
 // tapi pertahankan props agar layar lain tidak rusak.
 import type { ReactNode } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, StyleSheet, Text, View } from 'react-native';
 
 import { colors, font, text } from '../constants/theme';
 import PrimaryButton from './PrimaryButton';
@@ -28,7 +28,7 @@ export default function ConfirmModal({
 }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
         <View style={styles.box}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
@@ -43,7 +43,7 @@ export default function ConfirmModal({
             <PrimaryButton label={confirmLabel} onPress={onConfirm} style={styles.button} />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

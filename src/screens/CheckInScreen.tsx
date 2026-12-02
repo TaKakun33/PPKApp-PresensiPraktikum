@@ -1,7 +1,18 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -80,6 +91,7 @@ export default function CheckInScreen({ route }: Props) {
   const [manualMode, setManualMode] = useState(false);
   const [kodeFocused, setKodeFocused] = useState(false);
   const kodeInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const scrollKeyboard = useAutoScrollKeInput();
   const [sekarang, setSekarang] = useState(() => Date.now());
   const navigation = useNavigation();
 
@@ -487,10 +499,11 @@ export default function CheckInScreen({ route }: Props) {
   return (
     <View style={styles.screen}>
       <ScreenHeader title="Presensi" />
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
+        {...scrollKeyboard}
         style={styles.flex}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
       >
         <Card style={styles.card}>
           <View style={styles.headerRow}>
@@ -627,6 +640,7 @@ export default function CheckInScreen({ route }: Props) {
           {reason ? <Text style={styles.reason}>{reason}</Text> : null}
         </Card>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <SuccessBottomSheet
         visible={showSuccess}

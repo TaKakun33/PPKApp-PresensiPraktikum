@@ -19,6 +19,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
@@ -384,7 +385,7 @@ function ClassFormModal({ asistenId, onClose }: { asistenId: string; onClose: ()
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.backdrop} behavior="height">
+      <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
         <View style={styles.modal}>
           <Text style={styles.modalTitle}>Tambah / Gabung Kelas</Text>
           <Text style={styles.hintText}>
@@ -473,6 +474,7 @@ function useNamaPengampu(classes: ClassDoc[] | null): Record<string, string> {
 
 export default function ManageClassScreen() {
   const { profile } = useAuth();
+  const scrollKeyboard = useAutoScrollKeInput();
   const asistenId = profile?.role === 'asisten' ? profile.id : null;
 
   const [classes, setClasses] = useState<ClassDoc[] | null>(null);
@@ -563,12 +565,13 @@ export default function ManageClassScreen() {
   return (
     <View style={styles.container}>
       {header}
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <FlatList
+        {...scrollKeyboard}
         style={styles.flex}
         contentContainerStyle={styles.content}
         data={classes}
         keyExtractor={(item) => item.id}
-        keyboardShouldPersistTaps="handled"
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListHeaderComponent={
           <View style={styles.header}>
@@ -622,6 +625,7 @@ export default function ManageClassScreen() {
           );
         }}
       />
+      </KeyboardAvoidingView>
       {formOpen ? <ClassFormModal asistenId={asistenId} onClose={() => setFormOpen(false)} /> : null}
     </View>
   );
