@@ -78,9 +78,15 @@ export function useNotifikasi(
 
     // SRS-34: Daftarkan token saat user login, lalu kabari provider setelah cek izin selesai
     // agar sinkronisasi pengingat jadwal lokal tidak terlewat pada login pertama.
-    void daftarkanPushToken(profile.id, profile.email).finally(() => {
-      if (aktif) onIzinSelesaiRef.current?.();
-    });
+    // Aslab belum menerima notifikasi push dan firestore.rules (pushTokens) hanya mengizinkan Asisten/Praktikan
+    // menulis token; mendaftarkan token Aslab selalu berujung permission-denied. Lewati untuk Aslab.
+    if (profile.role === 'aslab') {
+      onIzinSelesaiRef.current?.();
+    } else {
+      void daftarkanPushToken(profile.id, profile.email).finally(() => {
+        if (aktif) onIzinSelesaiRef.current?.();
+      });
+    }
 
     // SRS-36: Tangani notifikasi yang masuk saat app di foreground.
     // setNotificationHandler di notificationService.ts sudah mengurus tampilannya.
