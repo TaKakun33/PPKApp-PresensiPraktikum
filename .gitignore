@@ -2,6 +2,12 @@
 
 # dependencies
 node_modules/
+**/node_modules/
+
+# Backend Next.js / Vercel (SRS-45)
+backend/.next/
+backend/.vercel/
+backend/out/
 
 # Expo
 .expo/
@@ -34,6 +40,7 @@ ui-debug.log*
 .env
 .env*
 !.env.example
+!backend/.env.example
 
 # ── Kunci, sertifikat & kredensial — JANGAN pernah di-commit ──────────────────
 # Android signing
