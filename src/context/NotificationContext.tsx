@@ -28,6 +28,11 @@ import {
   type NotifItem,
 } from '../services/notificationService';
 import { subscribeSessions } from '../services/sessionService';
+import {
+  isPaymentBackendConfigured,
+  notifyLateFeeCreated,
+  subscribeMyInvoices,
+} from '../services/paymentService';
 
 type NotificationContextValue = {
   notifications: NotifItem[];
@@ -131,6 +136,41 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     // Re-subscribe hanya jika akun, peran, atau daftar kelas praktikan berubah.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.id, profile?.role, kelasIdsKey]);
+
+  // SRS-46: Pantau tagihan denda baru milik praktikan dan minta backend mengirim notifikasi
+  // "Tagihan Denda Baru" secara idempoten (maksimal 1x per dokumen lateFees).
+  const notifiedInvoicesRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeUid || activeRole !== 'praktikan') {
+      notifiedInvoicesRef.current.clear();
+      return;
+    }
+
+    const unsub = subscribeMyInvoices(
+      activeUid,
+      (invoices) => {
+        if (!isPaymentBackendConfigured()) return;
+        for (const inv of invoices) {
+          if (
+            inv.status === 'unpaid' &&
+            !inv.notifiedCreatedAt &&
+            !notifiedInvoicesRef.current.has(inv.id)
+          ) {
+            notifiedInvoicesRef.current.add(inv.id);
+            void notifyLateFeeCreated(inv.id).catch(() => {
+              notifiedInvoicesRef.current.delete(inv.id);
+            });
+          }
+        }
+      },
+      undefined,
+      { silentPermissionDenied: true },
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [activeUid, activeRole]);
 
   // Berlangganan kotak masuk Firestore saat user login.
   useEffect(() => {
