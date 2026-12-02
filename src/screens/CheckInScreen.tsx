@@ -1,7 +1,18 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -21,7 +32,7 @@ import { checkIn, jamSesiSudahLewat, subscribeCheckInState } from '../services/a
 import { ambilStatusLokasi, hitungJarakKeLab, pesanStatusLokasi, type LokasiStatus } from '../services/lokasiService';
 import { parsingPayloadQR } from '../services/sessionCodeService';
 import { subscribeSessions } from '../services/sessionService';
-import { getLabs } from '../services/labService';
+import { getLabLocation } from '../services/labService';
 import { withTimeout } from '../services/serviceUtils';
 import { formatJam } from '../utils/format';
 import { KODE_PRESENSI_PANJANG, kodePresensiValid, normalisasiKode } from '../utils/kodePresensi';
@@ -80,6 +91,7 @@ export default function CheckInScreen({ route }: Props) {
   const [manualMode, setManualMode] = useState(false);
   const [kodeFocused, setKodeFocused] = useState(false);
   const kodeInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const scrollKeyboard = useAutoScrollKeInput();
   const [sekarang, setSekarang] = useState(() => Date.now());
   const navigation = useNavigation();
 
@@ -162,12 +174,12 @@ export default function CheckInScreen({ route }: Props) {
     if (!sessionId || !labKode) return;
 
     let aktif = true;
-    withTimeout(getLabs(), BATAS_MUAT_LAB_MS)
-      .then((labs) => {
+    // Baca dokumen labs/{labKode} langsung (bukan daftar tetap) supaya lab baru buatan Aslab juga bisa dipresensi.
+    withTimeout(getLabLocation(labKode), BATAS_MUAT_LAB_MS)
+      .then((lab) => {
         if (!aktif) return;
-        const lab = labs.find((l) => l.kode === labKode);
         setLabInfo(
-          lab ? { lat: lab.lat, lng: lab.lng, radiusMeter: lab.radiusMeter, nama: lab.nama } : null
+          lab.exists ? { lat: lab.lat, lng: lab.lng, radiusMeter: lab.radiusMeter, nama: lab.nama } : null
         );
         setLabMuat('siap');
       })
@@ -487,10 +499,11 @@ export default function CheckInScreen({ route }: Props) {
   return (
     <View style={styles.screen}>
       <ScreenHeader title="Presensi" />
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
+        {...scrollKeyboard}
         style={styles.flex}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
       >
         <Card style={styles.card}>
           <View style={styles.headerRow}>
@@ -627,6 +640,7 @@ export default function CheckInScreen({ route }: Props) {
           {reason ? <Text style={styles.reason}>{reason}</Text> : null}
         </Card>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <SuccessBottomSheet
         visible={showSuccess}

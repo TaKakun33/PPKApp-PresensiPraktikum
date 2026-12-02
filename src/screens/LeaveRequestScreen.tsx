@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useAutoScrollKeInput } from '../hooks/useAutoScrollKeInput';
 
 import { STATUS_IZIN } from '../lib/constants';
 import type { ClassDoc, Session } from '../lib/types';
@@ -61,6 +62,7 @@ function buildNotice(result: SubmitLeaveResult): Notice {
 
 export default function LeaveRequestScreen() {
   const { profile } = useAuth();
+  const scrollKeyboard = useAutoScrollKeInput();
 
   const [classes, setClasses] = useState<ClassDoc[] | null>(null);
   const [sessions, setSessions] = useState<Session[] | null>(null);
@@ -409,11 +411,11 @@ export default function LeaveRequestScreen() {
       <ScreenHeader title="Izin" />
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <FlatList
+          {...scrollKeyboard}
           style={styles.list}
           contentContainerStyle={styles.content}
           data={leaves}
           keyExtractor={(item) => item.id}
-          keyboardShouldPersistTaps="handled"
           ListHeaderComponent={header}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           renderItem={({ item }) => <LeaveCard item={item} onCancel={() => setCancelTarget(item)} />}

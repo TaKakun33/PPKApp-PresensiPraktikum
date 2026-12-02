@@ -50,6 +50,7 @@ import {
   type SessionInput,
 } from '../services/sessionService';
 import { formatTanggal } from '../utils/format';
+import { labMendukungPraktikum } from '../utils/labSchema';
 
 const KOSONG: SessionInput = { kelasId: '', tanggal: '', labKode: '', slot: 0 };
 
@@ -156,14 +157,21 @@ export default function SessionFormScreen() {
     [classes],
   );
 
+  // SRS-38: hanya lab yang mendukung praktikum kelas terpilih (lab tanpa daftar mata kuliah tidak dibatasi).
+  const praktikumIdTerpilih = useMemo(
+    () => classes?.find((c) => c.id === form.kelasId)?.praktikumId,
+    [classes, form.kelasId],
+  );
   const opsiLab: SelectOption<string>[] = useMemo(
     () =>
-      (labs ?? []).map((l) => ({
-        value: l.kode,
-        label: l.nama,
-        sub: l.kapasitas ? `Kapasitas ${l.kapasitas} orang` : undefined,
-      })),
-    [labs],
+      (labs ?? [])
+        .filter((l) => labMendukungPraktikum(l.mataKuliahIds, praktikumIdTerpilih) || l.kode === form.labKode)
+        .map((l) => ({
+          value: l.kode,
+          label: l.nama,
+          sub: l.kapasitas ? `Kapasitas ${l.kapasitas} orang` : undefined,
+        })),
+    [labs, praktikumIdTerpilih, form.labKode],
   );
 
   // Jam yang sudah dibooking sesi lain (bukan sesi yang sedang diubah) atau sudah lewat: nonaktif.
@@ -269,7 +277,15 @@ export default function SessionFormScreen() {
           label="Kelas"
           value={form.kelasId || null}
           options={opsiKelas}
-          onChange={(kelasId) => setForm((f) => ({ ...f, kelasId }))}
+          onChange={(kelasId) =>
+            setForm((f) => {
+              // Ganti kelas: kosongkan lab bila lab terpilih tidak mendukung praktikum kelas baru.
+              const lab = labs?.find((l) => l.kode === f.labKode);
+              const praktikumId = classes?.find((c) => c.id === kelasId)?.praktikumId;
+              const labMasihCocok = !lab || labMendukungPraktikum(lab.mataKuliahIds, praktikumId);
+              return { ...f, kelasId, labKode: labMasihCocok ? f.labKode : '' };
+            })
+          }
           placeholder="Pilih kelas"
           disabled={saving || !!id}
         />

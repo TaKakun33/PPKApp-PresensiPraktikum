@@ -33,6 +33,7 @@ import type { Attendance, ClassDoc, LeaveRequest, Profile, Session } from "../li
 import { dataKodePresensi } from "./attendanceService";
 import { BATAS_LEWAT_SESI_DIBUKA_MS } from "../utils/aktivitasLab";
 import { formatTanggal } from "../utils/format";
+import { labMendukungPraktikum } from "../utils/labSchema";
 import {
   asistenIdsKelas,
   isTertunda,
@@ -93,6 +94,7 @@ async function getKelasDiampu(kelasId: string, asistenId: string): Promise<Class
     asistenId: d.asistenId ?? "",
     asistenIds,
     pesertaIds: Array.isArray(d.pesertaIds) ? d.pesertaIds : [],
+    praktikumId: d.praktikumId,
   };
 }
 
@@ -516,6 +518,14 @@ async function siapkanJadwal(asistenId: string, data: SessionInput, kecualiSessi
   const kelas = await getKelasDiampu(data.kelasId, asistenId);
   const lab = await getLab(data.labKode);
   if (!lab) throw new Error(`Lab ${data.labKode} tidak ada di daftar lab.`);
+  // SRS-38: lab arsip tidak boleh dipakai jadwal baru. Server juga menolak (firestore.rules → labAktif).
+  if (lab.status === "arsip") {
+    throw new Error(`${lab.nama} sudah diarsipkan Aslab dan tidak bisa dipakai untuk jadwal. Pilih lab lain.`);
+  }
+  // SRS-38: lab hanya untuk praktikum yang didukungnya. Server juga menegakkan (firestore.rules → labMendukungKelas).
+  if (!labMendukungPraktikum(lab.mataKuliahIds, kelas.praktikumId)) {
+    throw new Error(`${lab.nama} tidak mendukung praktikum ${kelas.praktikum}. Pilih lab lain.`);
+  }
   const slot = getSlot(data.slot)!;
   await cekBentrokSesi({
     kelasId: kelas.id,
@@ -547,7 +557,7 @@ function pesanSimpanJadwal(e: unknown): never {
   const code = String((e as { code?: unknown } | null)?.code ?? "");
   if (code.includes("permission-denied")) {
     throw new Error(
-      "Jadwal ditolak server: lab pada jam tersebut baru saja dibooking sesi lain, atau kamu bukan pengampu kelas ini."
+      "Jadwal ditolak server: lab pada jam tersebut baru saja dibooking sesi lain, lab sudah diarsipkan Aslab, lab tidak mendukung praktikum kelas ini, atau kamu bukan pengampu kelas ini."
     );
   }
   throw e;

@@ -9,10 +9,9 @@ import { colors } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 
 export default function AuthLoadingGate({ message = 'Memeriksa sesi login...' }: { message?: string }) {
-  const { state, profileError, retryProfile, signOut } = useAuth();
+  const { profileError, retryProfile, signOut } = useAuth();
 
-  const authenticatedAslab = state.status === 'authenticated' && state.profile.role === 'aslab';
-  if (!profileError && !authenticatedAslab) return <LoadingState message={message} />;
+  if (!profileError) return <LoadingState message={message} />;
 
   const handleSignOut = async () => {
     try {
