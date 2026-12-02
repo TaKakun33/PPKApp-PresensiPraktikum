@@ -22,3 +22,12 @@ export const ASISTEN_TABS: TabDef[] = [
   { name: 'rekap', title: 'Rekap', icon: 'list-outline' },
   { name: 'izin', title: 'Izin', icon: 'document-text-outline' },
 ];
+
+// SRS-38/39 (Akmal): navbar Aslab. `labs` = Master Lab (folder src/app/aslab/labs berisi Stack: daftar, form, bulk).
+// `dashboard` (SRS-42, Damar) dan `distribusi` (SRS-40/41, Yuda) masih layar sementara sampai fiturnya masuk;
+// saat siap, cukup ganti isi file route-nya. Perubahan tab dikoordinasikan dengan PM (tabConfig milik PM).
+export const ASLAB_TABS: TabDef[] = [
+  { name: 'dashboard', title: 'Dashboard', icon: 'grid-outline' },
+  { name: 'labs', title: 'Lab', icon: 'flask-outline' },
+  { name: 'distribusi', title: 'Distribusi', icon: 'people-outline' },
+];
