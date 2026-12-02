@@ -19,6 +19,12 @@ service cloud.firestore {
       return signedIn() && myProfile().get('role', '') == 'praktikan';
     }
 
+    // SRS-38/39 (Akmal): Aslab mengelola master lab. Tidak termasuk hasOperationalRole() — Aslab tetap
+    // tidak otomatis punya hak Asprak/praktikan (SRS-37). Perlu persetujuan PM (file milik PM).
+    function isAslab() {
+      return signedIn() && myProfile().get('role', '') == 'aslab';
+    }
+
     function hasOperationalRole() {
       return isAsisten() || isPraktikan();
     }
@@ -85,13 +91,32 @@ service cloud.firestore {
       return d.labKode + '_' + d.tanggal + '_' + string(d.slot);
     }
 
-    // Tanggal, lab (harus ada di koleksi labs), dan slot sesi valid.
+    // Lab ada dan belum diarsipkan Aslab (SRS-38). Dokumen lab lama tanpa field status dianggap aktif.
+    // Hanya dipakai untuk jadwal BARU / perubahan jadwal; sesi yang sudah berjalan di lab yang kemudian
+    // diarsipkan tetap bisa dibuka/ditutup karena perubahan status sesi tidak memanggil jadwalValid.
+    function labAktif(kode) {
+      return get(/databases/$(database)/documents/labs/$(kode)).data.get('status', 'aktif') != 'arsip';
+    }
+
+    // Lab mendukung praktikum kelas sesi (SRS-38): praktikumId kelas harus ada di labs.mataKuliahIds.
+    // Lab lama tanpa mataKuliahIds (atau list kosong) dan kelas lama tanpa praktikumId dianggap tidak dibatasi,
+    // sama seperti dokumen lama lain. Slug-nya dihitung sama di klien (slugMataKuliah = slugPraktikum).
+    function labMendukungKelas(kode, kelasId) {
+      let ids = get(/databases/$(database)/documents/labs/$(kode)).data.get('mataKuliahIds', []);
+      let praktikumId = classOf(kelasId).get('praktikumId', '');
+      return ids.size() == 0 || praktikumId == '' || praktikumId in ids;
+    }
+
+    // Tanggal, lab (harus ada di koleksi labs, aktif, dan mendukung praktikum kelas), dan slot sesi valid.
     function jadwalValid(d) {
       return d.tanggal is string
         && d.tanggal.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && slotValid(d)
         && d.labKode is string
         && exists(/databases/$(database)/documents/labs/$(d.labKode))
+        && labAktif(d.labKode)
+        && d.kelasId is string
+        && labMendukungKelas(d.labKode, d.kelasId)
         && d.ruangan is string
         && d.praktikum is string;
     }
@@ -246,11 +271,107 @@ service cloud.firestore {
     }
 
     // --- labs ---------------------------------------------------------------
-    // Ruangan lab praktikum: labs/{kode} = { kode, nama, kapasitas }, kode AP, B, C, D (Lab A tidak ada).
-    // Asisten hanya dapat memperbarui koordinat dan radius; dokumen tetap dibuat admin.
-    match /labs/{kode} {
-      allow read: if hasOperationalRole();
+    // Master lab: labs/{kode} = { kode, nama, lokasi, kapasitas, lat, lng, radiusMeter, mataKuliah,
+    // mataKuliahIds, graceMenit, status, dibuatOleh, dibuatPada, diperbaruiOleh, diperbaruiPada,
+    // diarsipkanOleh, diarsipkanPada } (dokumen lama boleh hanya { kode, nama, kapasitas, lat, lng, radiusMeter }).
+    // - Baca  : Asisten, Praktikan, dan Aslab.
+    // - Aslab : membuat lab baru (kode = ID dokumen, tidak menimpa), mengubah data lab, mengarsipkan /
+    //           mengaktifkan kembali (status). Hapus: hanya untuk lab yang sudah diarsipkan.
+    //           Lab 'arsip' tetap terbaca, tetapi tidak bisa dipakai jadwal sesi baru (lihat labAktif di bagian Jadwal).
+    // - Asisten: hanya memperbarui koordinat + radius (layar Kelola Lokasi Lab), seperti sebelumnya.
+    // Keunikan NAMA lab ditegakkan lewat dokumen indeks labNames/{namaKey} (lihat di bawah), mengikuti pola
+    // nimIndex: lab menyimpan `namaKey`, dan indeks dengan ID itu dibuat pada batch/transaksi yang sama.
+    // Lab lama yang belum punya namaKey baru terlindungi setelah diubah (data diubah = indeks dibuat); sampai
+    // itu keunikan namanya hanya dicek aplikasi.
 
+    // Data lab yang disimpan Aslab valid. `get(key, default)` supaya dokumen lama yang belum punya field
+    // baru tetap bisa diarsipkan; pemeriksaan kelengkapan field ada di aturan create.
+    function labDataValid(d) {
+      return d.get('nama', 'Lab') is string
+        && d.get('nama', 'Lab').size() >= 2 && d.get('nama', 'Lab').size() <= 60
+        && d.get('lokasi', '') is string
+        && d.get('lokasi', '').size() <= 120
+        && d.get('kapasitas', 1) is number
+        && d.get('kapasitas', 1) >= 1 && d.get('kapasitas', 1) <= 500
+        && d.get('lat', 0) is number
+        && d.get('lat', 0) >= -90 && d.get('lat', 0) <= 90
+        && d.get('lng', 0) is number
+        && d.get('lng', 0) >= -180 && d.get('lng', 0) <= 180
+        && d.get('radiusMeter', 10) is number
+        && d.get('radiusMeter', 10) >= 10 && d.get('radiusMeter', 10) <= 200
+        && d.get('mataKuliah', []) is list
+        && d.get('mataKuliah', []).size() <= 10
+        && d.get('mataKuliahIds', []) is list
+        && d.get('mataKuliahIds', []).size() == d.get('mataKuliah', []).size()
+        && (d.get('graceMenit', null) == null
+            || (d.get('graceMenit', null) is number
+                && d.get('graceMenit', null) >= 0 && d.get('graceMenit', null) <= 120))
+        && d.get('status', 'aktif') in ['aktif', 'arsip'];
+    }
+
+    match /labs/{kode} {
+      allow read: if hasOperationalRole() || isAslab();
+
+      // Aslab membuat lab baru. Dokumen yang sudah ada tidak bisa ditimpa lewat jalur ini: set() pada
+      // dokumen yang ada dihitung sebagai update, dan dibuatOleh/dibuatPada tidak boleh berubah di sana.
+      allow create: if isAslab()
+        && kode.matches('^[A-Z0-9]{1,10}$')
+        && request.resource.data.keys().hasOnly([
+             'kode', 'nama', 'lokasi', 'kapasitas', 'lat', 'lng', 'radiusMeter',
+             'mataKuliah', 'mataKuliahIds', 'graceMenit', 'status', 'namaKey',
+             'dibuatOleh', 'dibuatPada', 'diperbaruiOleh', 'diperbaruiPada'
+           ])
+        && request.resource.data.keys().hasAll([
+             'kode', 'nama', 'lokasi', 'kapasitas', 'lat', 'lng', 'radiusMeter',
+             'mataKuliah', 'mataKuliahIds', 'graceMenit', 'status', 'namaKey',
+             'dibuatOleh', 'dibuatPada', 'diperbaruiOleh', 'diperbaruiPada'
+           ])
+        && request.resource.data.kode == kode
+        // Nama dipesan lewat indeks: doc labNames/{namaKey} dibuat pada batch yang sama dan menunjuk lab ini.
+        && request.resource.data.namaKey is string
+        && existsAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey))
+        && getAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey)).data.kode == kode
+        && request.resource.data.status == 'aktif'
+        && request.resource.data.mataKuliah.size() >= 1
+        && labDataValid(request.resource.data)
+        && request.resource.data.dibuatOleh == request.auth.uid
+        && request.resource.data.dibuatPada == request.time
+        && request.resource.data.diperbaruiOleh == request.auth.uid
+        && request.resource.data.diperbaruiPada == request.time;
+
+      // Aslab mengubah data lab / status. kode, dibuatOleh, dibuatPada tidak bisa diubah.
+      allow update: if isAslab()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'nama', 'lokasi', 'kapasitas', 'lat', 'lng', 'radiusMeter',
+             'mataKuliah', 'mataKuliahIds', 'graceMenit', 'status', 'namaKey',
+             'diperbaruiOleh', 'diperbaruiPada', 'diarsipkanOleh', 'diarsipkanPada'
+           ])
+        && labDataValid(request.resource.data)
+        && request.resource.data.diperbaruiOleh == request.auth.uid
+        && request.resource.data.diperbaruiPada == request.time
+        // Ganti/isi namaKey: indeks baru dibuat pada batch yang sama dan menunjuk lab ini, indeks lama dihapus.
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['namaKey'])
+          || (
+            request.resource.data.namaKey is string
+            && existsAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey))
+            && getAfter(/databases/$(database)/documents/labNames/$(request.resource.data.namaKey)).data.kode == kode
+            && (
+              resource.data.get('namaKey', '') == ''
+              || !existsAfter(/databases/$(database)/documents/labNames/$(resource.data.get('namaKey', '')))
+            )
+          )
+        )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['diarsipkanOleh', 'diarsipkanPada'])
+          || (
+            request.resource.data.status == 'arsip'
+            && request.resource.data.diarsipkanOleh == request.auth.uid
+            && request.resource.data.diarsipkanPada == request.time
+          )
+        );
+
+      // Asisten: hanya koordinat + radius (tidak berubah dari sebelumnya).
       allow update: if isAsisten()
         && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['lat', 'lng', 'radiusMeter', 'diperbaruiOleh', 'diperbaruiPada'])
@@ -268,7 +389,47 @@ service cloud.firestore {
         && request.resource.data.diperbaruiOleh == request.auth.uid
         && request.resource.data.diperbaruiPada == request.time;
 
-      allow create, delete: if false;
+      // Aslab boleh MENGHAPUS lab, tetapi hanya yang sudah berstatus 'arsip' (arsipkan dulu, lalu hapus).
+      // Lab aktif tidak bisa dihapus langsung, supaya tidak terhapus tidak sengaja saat masih dipakai sesi.
+      // Asisten/praktikan tidak pernah boleh menghapus lab.
+      // Indeks nama lab (kalau ada) wajib ikut dihapus pada batch yang sama supaya nama tidak terkunci selamanya.
+      allow delete: if isAslab()
+        && resource.data.get('status', 'aktif') == 'arsip'
+        && (
+          resource.data.get('namaKey', '') == ''
+          || !existsAfter(/databases/$(database)/documents/labNames/$(resource.data.get('namaKey', '')))
+        );
+    }
+
+    // --- labNames -----------------------------------------------------------
+    // Indeks keunikan nama lab (SRS-38): labNames/{namaKey} = { kode, dibuatOleh, dibuatPada }. namaKey =
+    // "n:" + nama lab yang dirapikan (huruf kecil, spasi tunggal), dihitung klien (kunciNamaDoc di labSchema.ts).
+    // Dokumen yang sudah ada tidak bisa ditimpa (create pada dokumen ada = update = ditolak), jadi dua Aslab yang
+    // membuat nama kembar bersamaan: yang kedua ditolak server. Hanya Aslab; dibuat bersama lab yang dituju.
+    // Catatan: rules tidak menghitung ulang namaKey dari nama (normalisasi huruf kecil Unicode bisa berbeda
+    // antara klien dan rules); yang ditegakkan adalah satu namaKey = satu lab, dan lab menunjuk indeksnya.
+    match /labNames/{namaKey} {
+      allow read: if isAslab();
+
+      allow create: if isAslab()
+        && namaKey.matches('^n:.{2,200}$')
+        && request.resource.data.keys().hasOnly(['kode', 'dibuatOleh', 'dibuatPada'])
+        && request.resource.data.keys().hasAll(['kode', 'dibuatOleh', 'dibuatPada'])
+        && request.resource.data.kode is string
+        && request.resource.data.kode.matches('^[A-Z0-9]{1,10}$')
+        && request.resource.data.dibuatOleh == request.auth.uid
+        && request.resource.data.dibuatPada == request.time
+        && existsAfter(/databases/$(database)/documents/labs/$(request.resource.data.kode))
+        && getAfter(/databases/$(database)/documents/labs/$(request.resource.data.kode)).data.get('namaKey', '') == namaKey;
+
+      allow update: if false;
+
+      // Dihapus hanya bila lab yang dituju ikut dihapus atau sudah pindah ke namaKey lain (ganti nama).
+      allow delete: if isAslab()
+        && (
+          !existsAfter(/databases/$(database)/documents/labs/$(resource.data.kode))
+          || getAfter(/databases/$(database)/documents/labs/$(resource.data.kode)).data.get('namaKey', '') != namaKey
+        );
     }
 
     // --- labBookings --------------------------------------------------------

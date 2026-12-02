@@ -17,6 +17,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-srs37';
@@ -296,16 +297,377 @@ test('Aslab tidak dapat membaca, membuat, mengubah, atau menghapus sessionCodes'
   await assertFails(deleteDoc(existingRef));
 });
 
-test('Aslab tidak dapat membaca atau mengubah labs', async () => {
-  const db = dbFor(ASLAB_UID);
-  await assertFails(getDoc(doc(db, 'labs', LAB_ID)));
-  await assertFails(getDocs(collection(db, 'labs')));
-  await assertFails(updateDoc(doc(db, 'labs', LAB_ID), {
-    lat: -7.04,
+// ─── SRS-38/39: Aslab mengelola master lab ───────────────────────────────────
+// Sama dengan kunciNamaDoc di src/utils/labSchema.ts (untuk nama ASCII).
+const namaKeyDari = (nama) => `n:${nama.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+
+function labBaru(uid, kode = 'LAB1', ekstra = {}) {
+  const nama = ekstra.nama ?? `Lab ${kode}`;
+  return {
+    kode,
+    nama,
+    lokasi: 'Gedung Contoh lt. 1',
+    kapasitas: 40,
+    lat: -7.05,
     lng: 110.44,
-    radiusMeter: 100,
+    radiusMeter: 50,
+    mataKuliah: ['Praktikum Contoh'],
+    mataKuliahIds: ['praktikum-contoh'],
+    graceMenit: null,
+    status: 'aktif',
+    namaKey: namaKeyDari(nama),
+    dibuatOleh: uid,
+    dibuatPada: serverTimestamp(),
+    diperbaruiOleh: uid,
+    diperbaruiPada: serverTimestamp(),
+    ...ekstra,
+  };
+}
+
+// Simpan lab baru + indeks namanya dalam satu batch, seperti labManagementService.createLab.
+// `kode` = ID dokumen; `ekstra` boleh sengaja merusak data lab (indeks tetap mengikuti ID dokumen & namaKey lab).
+function simpanLabBaru(db, uid, kode = 'LAB1', ekstra = {}) {
+  const data = labBaru(uid, kode, ekstra);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'labs', kode), data);
+  batch.set(doc(db, 'labNames', data.namaKey), { kode, dibuatOleh: uid, dibuatPada: serverTimestamp() });
+  return batch.commit();
+}
+
+test('Aslab dapat membaca labs (tetap tidak otomatis punya hak Asprak)', async () => {
+  const db = dbFor(ASLAB_UID);
+  assert.equal((await assertSucceeds(getDoc(doc(db, 'labs', LAB_ID)))).exists(), true);
+  await assertSucceeds(getDocs(collection(db, 'labs')));
+});
+
+test('Aslab dapat membuat lab baru yang valid', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID));
+  assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).data().status, 'aktif');
+});
+
+test('Aslab tidak dapat membuat lab dengan data tidak valid', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD1', { lat: 91 }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD2', { radiusMeter: 5 }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD3', { radiusMeter: 500 }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD4', { kapasitas: 0 }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD5', { mataKuliah: [], mataKuliahIds: [] }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD6', { mataKuliahIds: [] }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD7', { graceMenit: 999 }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD8', { status: 'arsip' }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD9', { dibuatOleh: ASISTEN_UID }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD10', { kode: 'LAIN' }));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'bad11'));
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'BAD12', { ekstra: 'x' }));
+});
+
+test('Aslab tidak dapat menimpa lab yang sudah ada lewat create', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertFails(simpanLabBaru(db, ASLAB_UID, LAB_ID));
+  assert.equal((await getDoc(doc(db, 'labs', LAB_ID))).data().nama, 'Lab AP');
+});
+
+test('Aslab dapat mengubah data lab, mengarsipkan, dan mengaktifkan kembali', async () => {
+  const db = dbFor(ASLAB_UID);
+  const ref = doc(db, 'labs', LAB_ID);
+  await assertSucceeds(updateDoc(ref, {
+    nama: 'Lab AP Baru',
+    kapasitas: 30,
+    mataKuliah: ['PPK'],
+    mataKuliahIds: ['ppk'],
+    graceMenit: 10,
     diperbaruiOleh: ASLAB_UID,
     diperbaruiPada: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(ref, {
+    status: 'arsip',
+    diarsipkanOleh: ASLAB_UID,
+    diarsipkanPada: serverTimestamp(),
+    diperbaruiOleh: ASLAB_UID,
+    diperbaruiPada: serverTimestamp(),
+  }));
+  assert.equal((await getDoc(ref)).data().status, 'arsip');
+  await assertSucceeds(updateDoc(ref, {
+    status: 'aktif',
+    diperbaruiOleh: ASLAB_UID,
+    diperbaruiPada: serverTimestamp(),
+  }));
+  assert.equal((await getDoc(ref)).data().status, 'aktif');
+});
+
+test('Aslab tidak dapat mengubah kode/audit pembuat, memalsukan audit, atau menghapus lab aktif', async () => {
+  const db = dbFor(ASLAB_UID);
+  const ref = doc(db, 'labs', LAB_ID);
+  await assertFails(updateDoc(ref, { kode: 'XX', diperbaruiOleh: ASLAB_UID, diperbaruiPada: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { dibuatOleh: ASLAB_UID, diperbaruiOleh: ASLAB_UID, diperbaruiPada: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { nama: 'Lab X', diperbaruiOleh: ASISTEN_UID, diperbaruiPada: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { nama: 'Lab X', diperbaruiOleh: ASLAB_UID, diperbaruiPada: Timestamp.fromMillis(1) }));
+  await assertFails(updateDoc(ref, { lat: 200, diperbaruiOleh: ASLAB_UID, diperbaruiPada: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { status: 'hapus', diperbaruiOleh: ASLAB_UID, diperbaruiPada: serverTimestamp() }));
+  await assertFails(deleteDoc(ref));
+});
+
+test('Aslab hanya dapat menghapus lab yang sudah diarsipkan', async () => {
+  const db = dbFor(ASLAB_UID);
+  const ref = doc(db, 'labs', LAB_ID);
+  // Lab aktif ditolak.
+  await assertFails(deleteDoc(ref));
+  await assertSucceeds(updateDoc(ref, {
+    status: 'arsip',
+    diarsipkanOleh: ASLAB_UID,
+    diarsipkanPada: serverTimestamp(),
+    diperbaruiOleh: ASLAB_UID,
+    diperbaruiPada: serverTimestamp(),
+  }));
+  // Asisten/praktikan tetap ditolak walau lab sudah arsip.
+  for (const uid of [ASISTEN_UID, PRAKTIKAN_UID]) {
+    await assertFails(deleteDoc(doc(dbFor(uid), 'labs', LAB_ID)));
+  }
+  await assertSucceeds(deleteDoc(ref));
+  assert.equal((await getDoc(ref)).exists(), false);
+});
+
+test('Asisten dan praktikan tidak dapat membuat, mengubah data master, atau menghapus lab', async () => {
+  for (const uid of [ASISTEN_UID, PRAKTIKAN_UID]) {
+    const db = dbFor(uid);
+    await assertFails(setDoc(doc(db, 'labs', 'LAB1'), labBaru(uid)));
+    await assertFails(simpanLabBaru(db, uid));
+    await assertFails(updateDoc(doc(db, 'labs', LAB_ID), {
+      nama: 'Diubah',
+      diperbaruiOleh: uid,
+      diperbaruiPada: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(db, 'labs', LAB_ID), {
+      status: 'arsip',
+      diperbaruiOleh: uid,
+      diperbaruiPada: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(doc(db, 'labs', LAB_ID)));
+  }
+});
+
+// ─── SRS-38: keunikan nama lab ditegakkan server (indeks labNames) ─────────────────────────
+const ASLAB_LAIN_UID = 'aslab-2';
+
+async function seedAslabLain() {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'users', ASLAB_LAIN_UID), {
+      nama: 'Aslab Dua',
+      email: `${ASLAB_LAIN_UID}@example.com`,
+      role: 'aslab',
+    });
+  });
+}
+
+const auditUbah = (uid) => ({ diperbaruiOleh: uid, diperbaruiPada: serverTimestamp() });
+
+test('Lab baru wajib disertai indeks nama pada batch yang sama', async () => {
+  const db = dbFor(ASLAB_UID);
+  // Tanpa indeks: ditolak.
+  await assertFails(setDoc(doc(db, 'labs', 'LAB1'), labBaru(ASLAB_UID)));
+  // Indeks tanpa lab: ditolak.
+  await assertFails(setDoc(doc(db, 'labNames', namaKeyDari('Lab LAB1')), {
+    kode: 'LAB1',
+    dibuatOleh: ASLAB_UID,
+    dibuatPada: serverTimestamp(),
+  }));
+  // Lab + indeks bersama: berhasil, dan keduanya benar-benar ada.
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID));
+  assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).exists(), true);
+  assert.equal((await getDoc(doc(db, 'labNames', namaKeyDari('Lab LAB1')))).data().kode, 'LAB1');
+});
+
+test('Dua Aslab tidak dapat membuat nama lab kembar walau kodenya berbeda', async () => {
+  await seedAslabLain();
+  const aslab1 = dbFor(ASLAB_UID);
+  const aslab2 = dbFor(ASLAB_LAIN_UID);
+  await assertSucceeds(simpanLabBaru(aslab1, ASLAB_UID, 'LAB1', { nama: 'Lab Basis Data' }));
+  // Nama sama menurut kunciNama (huruf besar/kecil dan spasi ganda diabaikan): indeks sudah ada -> batch ditolak utuh.
+  await assertFails(simpanLabBaru(aslab2, ASLAB_LAIN_UID, 'LAB2', { nama: 'lab  BASIS data' }));
+  assert.equal((await getDoc(doc(aslab2, 'labs', 'LAB2'))).exists(), false);
+  // Nama lain tetap bisa.
+  await assertSucceeds(simpanLabBaru(aslab2, ASLAB_LAIN_UID, 'LAB2', { nama: 'Lab Jaringan' }));
+});
+
+test('Indeks nama: hanya Aslab, harus menunjuk lab yang dibuat bersamanya, dan tidak dapat diubah', async () => {
+  const aslab = dbFor(ASLAB_UID);
+  // Asisten/praktikan tidak boleh membuat atau membaca indeks.
+  for (const uid of [ASISTEN_UID, PRAKTIKAN_UID]) {
+    const db = dbFor(uid);
+    await assertFails(simpanLabBaru(db, uid));
+    await assertFails(getDoc(doc(db, 'labNames', 'n:lab ap')));
+  }
+  // Indeks menunjuk kode lab lain: ditolak.
+  const batch = writeBatch(aslab);
+  const data = labBaru(ASLAB_UID, 'LAB1');
+  batch.set(doc(aslab, 'labs', 'LAB1'), data);
+  batch.set(doc(aslab, 'labNames', data.namaKey), { kode: 'LAIN', dibuatOleh: ASLAB_UID, dibuatPada: serverTimestamp() });
+  await assertFails(batch.commit());
+  // Indeks yang sudah ada tidak bisa diubah.
+  await assertSucceeds(simpanLabBaru(aslab, ASLAB_UID));
+  await assertFails(updateDoc(doc(aslab, 'labNames', data.namaKey), { kode: 'LAIN' }));
+  assert.equal((await assertSucceeds(getDoc(doc(aslab, 'labNames', data.namaKey)))).exists(), true);
+});
+
+test('Ganti nama lab: indeks baru dibuat dan indeks lama dihapus pada batch yang sama', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'LAB1', { nama: 'Lab Satu' }));
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'LAB2', { nama: 'Lab Tiga' }));
+  const kunciLama = namaKeyDari('Lab Satu');
+  const kunciBaru = namaKeyDari('Lab Dua');
+
+  const ganti = (nama, kunci, { hapusLama = true, buatBaru = true } = {}) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'labs', 'LAB1'), { nama, namaKey: kunci, ...auditUbah(ASLAB_UID) });
+    if (buatBaru) batch.set(doc(db, 'labNames', kunci), { kode: 'LAB1', dibuatOleh: ASLAB_UID, dibuatPada: serverTimestamp() });
+    if (hapusLama) batch.delete(doc(db, 'labNames', kunciLama));
+    return batch.commit();
+  };
+
+  // Indeks lama tertinggal / indeks baru tidak dibuat / nama sudah dipakai lab lain: semua ditolak.
+  await assertFails(ganti('Lab Dua', kunciBaru, { hapusLama: false }));
+  await assertFails(ganti('Lab Dua', kunciBaru, { buatBaru: false }));
+  await assertFails(ganti('Lab Tiga', namaKeyDari('Lab Tiga')));
+  assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).data().nama, 'Lab Satu');
+
+  await assertSucceeds(ganti('Lab Dua', kunciBaru));
+  assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).data().namaKey, kunciBaru);
+  assert.equal((await getDoc(doc(db, 'labNames', kunciLama))).exists(), false);
+  assert.equal((await getDoc(doc(db, 'labNames', kunciBaru))).data().kode, 'LAB1');
+  // Nama lama bebas dipakai lab lain lagi.
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'LAB3', { nama: 'Lab Satu' }));
+});
+
+test('Mengubah data lab tanpa mengganti nama tidak menyentuh indeks', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'LAB1', { nama: 'Lab Satu' }));
+  await assertSucceeds(updateDoc(doc(db, 'labs', 'LAB1'), { kapasitas: 25, radiusMeter: 80, ...auditUbah(ASLAB_UID) }));
+  // Ganti namaKey tanpa indeks pendukung ditolak.
+  await assertFails(updateDoc(doc(db, 'labs', 'LAB1'), { namaKey: 'n:lab lain', ...auditUbah(ASLAB_UID) }));
+});
+
+test('Lab lama tanpa namaKey: baru terlindungi setelah diubah dengan pemasangan indeks', async () => {
+  const db = dbFor(ASLAB_UID);
+  const kunci = namaKeyDari('Lab AP');
+  const pasang = (kodeIndeks) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'labs', LAB_ID), { namaKey: kunci, ...auditUbah(ASLAB_UID) });
+    batch.set(doc(db, 'labNames', kunci), { kode: kodeIndeks, dibuatOleh: ASLAB_UID, dibuatPada: serverTimestamp() });
+    return batch.commit();
+  };
+  await assertFails(pasang('LAIN'));
+  await assertSucceeds(pasang(LAB_ID));
+  // Sekarang nama itu terkunci untuk lab lain.
+  await assertFails(simpanLabBaru(db, ASLAB_UID, 'LAB9', { nama: 'Lab AP' }));
+});
+
+test('Menghapus lab arsip wajib ikut menghapus indeks namanya', async () => {
+  const db = dbFor(ASLAB_UID);
+  await assertSucceeds(simpanLabBaru(db, ASLAB_UID, 'LAB1', { nama: 'Lab Satu' }));
+  const kunci = namaKeyDari('Lab Satu');
+  await assertSucceeds(updateDoc(doc(db, 'labs', 'LAB1'), {
+    status: 'arsip',
+    diarsipkanOleh: ASLAB_UID,
+    diarsipkanPada: serverTimestamp(),
+    ...auditUbah(ASLAB_UID),
+  }));
+  // Hapus lab saja (indeks tertinggal) atau indeks saja (lab tetap menunjuknya): ditolak.
+  await assertFails(deleteDoc(doc(db, 'labs', 'LAB1')));
+  await assertFails(deleteDoc(doc(db, 'labNames', kunci)));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'labs', 'LAB1'));
+  batch.delete(doc(db, 'labNames', kunci));
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(doc(db, 'labs', 'LAB1'))).exists(), false);
+  assert.equal((await getDoc(doc(db, 'labNames', kunci))).exists(), false);
+});
+
+// ─── SRS-38: lab arsip tidak bisa dipakai jadwal sesi baru (ditegakkan server) ─────────────
+async function buatLabUntukJadwal(kode, status, ekstra = {}) {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'labs', kode), {
+      kode,
+      nama: `Lab ${kode}`,
+      lat: -7.05,
+      lng: 110.44,
+      radiusMeter: 100,
+      ...(status ? { status } : {}),
+      ...ekstra,
+    });
+  });
+}
+
+async function simpanJadwalBaru(db, labKode, sessionId) {
+  const tanggal = '2026-02-03';
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'sessions', sessionId), {
+    praktikum: 'PPK',
+    kelasId: KELAS_ID,
+    asistenId: ASISTEN_UID,
+    tanggal,
+    waktuMulai: '08:00',
+    waktuSelesai: '10:00',
+    ruangan: `Lab ${labKode}`,
+    labKode,
+    slot: 1,
+    status: 'belum_dibuka',
+  });
+  batch.set(doc(db, 'labBookings', `${labKode}_${tanggal}_1`), {
+    sessionId,
+    kelasId: KELAS_ID,
+    labKode,
+    tanggal,
+    slot: 1,
+  });
+  return batch.commit();
+}
+
+test('Asisten dapat menjadwalkan sesi di lab aktif, dengan atau tanpa field status (dokumen lama)', async () => {
+  await buatLabUntukJadwal('NEWA', 'aktif');
+  await buatLabUntukJadwal('OLDX', null);
+  const db = dbFor(ASISTEN_UID);
+  await assertSucceeds(simpanJadwalBaru(db, 'NEWA', 'sesi-lab-aktif'));
+  await assertSucceeds(simpanJadwalBaru(db, 'OLDX', 'sesi-lab-lama'));
+});
+
+test('Asisten tidak dapat menjadwalkan sesi baru di lab yang diarsipkan Aslab', async () => {
+  await buatLabUntukJadwal('ARSP', 'arsip');
+  const db = dbFor(ASISTEN_UID);
+  await assertFails(simpanJadwalBaru(db, 'ARSP', 'sesi-lab-arsip'));
+});
+
+// Relasi mata kuliah (SRS-38): lab hanya untuk praktikum yang didukungnya. Kelas fixture: praktikumId 'ppk'.
+test('Asisten tidak dapat menjadwalkan sesi di lab yang tidak mendukung praktikum kelasnya', async () => {
+  await buatLabUntukJadwal('BASD', 'aktif', { mataKuliah: ['Basis Data'], mataKuliahIds: ['basis-data'] });
+  await assertFails(simpanJadwalBaru(dbFor(ASISTEN_UID), 'BASD', 'sesi-lab-beda-mk'));
+});
+
+test('Asisten dapat menjadwalkan sesi di lab yang mendukung praktikum kelasnya (satu dari beberapa mata kuliah)', async () => {
+  await buatLabUntukJadwal('MULT', 'aktif', { mataKuliah: ['Basis Data', 'PPK'], mataKuliahIds: ['basis-data', 'ppk'] });
+  await assertSucceeds(simpanJadwalBaru(dbFor(ASISTEN_UID), 'MULT', 'sesi-lab-sama-mk'));
+});
+
+test('Lab lama tanpa daftar mata kuliah (atau daftar kosong) tidak membatasi praktikum', async () => {
+  await buatLabUntukJadwal('KOSO', 'aktif', { mataKuliah: [], mataKuliahIds: [] });
+  await assertSucceeds(simpanJadwalBaru(dbFor(ASISTEN_UID), 'KOSO', 'sesi-lab-kosong'));
+});
+
+test('Lab yang diarsipkan tidak menghentikan sesi yang sudah dijadwalkan di lab itu', async () => {
+  const aslab = dbFor(ASLAB_UID);
+  await assertSucceeds(updateDoc(doc(aslab, 'labs', LAB_ID), {
+    status: 'arsip',
+    diarsipkanOleh: ASLAB_UID,
+    diarsipkanPada: serverTimestamp(),
+    diperbaruiOleh: ASLAB_UID,
+    diperbaruiPada: serverTimestamp(),
+  }));
+  // Sesi lama di lab arsip tetap terbaca dan statusnya masih bisa ditutup (tidak memanggil jadwalValid).
+  const asisten = dbFor(ASISTEN_UID);
+  assert.equal((await assertSucceeds(getDoc(doc(asisten, 'sessions', SESI_ID)))).exists(), true);
+  await assertSucceeds(updateDoc(doc(asisten, 'sessions', SESI_ID), {
+    status: 'ditutup',
+    closedAt: serverTimestamp(),
   }));
 });
 
