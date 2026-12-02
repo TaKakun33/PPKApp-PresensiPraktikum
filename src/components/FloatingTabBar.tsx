@@ -12,7 +12,8 @@ export default function FloatingTabBar({
   insets,
 }: BottomTabBarProps) {
   // Tab yang berisi Stack bersarang (mis. Aslab → Lab): sembunyikan bar saat layar anak (form/bulk) terbuka.
-  const nestedIndex = (state.routes[state.index]?.state as { index?: number } | undefined)?.index ?? 0;
+  const rute = state.routes[state.index] as unknown as { state?: { index?: number } } | undefined;
+  const nestedIndex = rute?.state?.index ?? 0;
   if (nestedIndex > 0) return null;
 
   return (
