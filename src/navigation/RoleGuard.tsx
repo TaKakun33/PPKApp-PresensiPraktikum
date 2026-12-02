@@ -22,9 +22,11 @@ export default function RoleGuard({ role, children }: { role?: Role; children: R
     if (state.profile.role === 'praktikan') {
       return <Redirect href="/praktikan/home" />;
     }
-    return (
-      <ErrorState message="Fitur untuk peran Aslab belum tersedia atau tidak dapat diakses dari halaman ini." />
-    );
+    // SRS-38/39 (Akmal): area Aslab dimulai dari Master Lab. Perlu persetujuan PM (file milik PM).
+    if (state.profile.role === 'aslab') {
+      return <Redirect href={'/aslab/labs' as never} />;
+    }
+    return <ErrorState message="Peran akun tidak dikenali atau tidak dapat mengakses halaman ini." />;
   }
 
   return <>{children}</>;

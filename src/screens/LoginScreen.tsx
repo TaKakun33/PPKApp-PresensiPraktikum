@@ -44,7 +44,9 @@ export default function LoginScreen() {
   if (state.status === 'authenticated') {
     if (state.profile.role === 'asisten') return <Redirect href="/asisten/home" />;
     if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
-    return <AuthLoadingGate message="Profil Aslab dikenali. Antarmuka Aslab belum tersedia pada tahap ini." />;
+    // SRS-38/39: area Aslab dimulai dari Master Lab (sementara sampai Dashboard Aslab SRS-42 tersedia).
+    if (state.profile.role === 'aslab') return <Redirect href={'/aslab/labs' as never} />;
+    return <AuthLoadingGate message="Peran akun tidak dikenali." />;
   }
 
   const displayedError = error || authError || '';
