@@ -197,6 +197,68 @@ vercel --prod
 
 Environment variable tetap harus diisi melalui dashboard Vercel atau `vercel env add`. Cara dashboard lebih mudah untuk tim.
 
+### Opsi D - Repository milik kolaborator/organisasi
+
+Kalau repository bukan milik akun GitHub-mu, kamu tetap bisa deploy. Pilih salah satu:
+
+| Cara | Cocok untuk | Keterangan |
+|---|---|---|
+| Owner mengundangmu ke Vercel Team/Project | Kerja tim, auto-deploy dari GitHub | Paling rapi. Owner tetap pemilik project dan secret. |
+| Fork repository ke akunmu | Demo cepat, ingin auto-deploy dari repo sendiri | Kode harus di-sync ulang kalau repo asli berubah. |
+| Deploy lewat Vercel CLI dari folder lokal | Sekali deploy/demo, tanpa perlu akses owner | Tidak otomatis terhubung ke GitHub; deploy ulang manual. |
+| GitHub Actions + Vercel Token | CI/CD tim | Perlu owner repository menambahkan secret dan workflow. |
+
+#### Cara 1 - Minta owner memberi akses Vercel
+
+1. Minta owner repository meng-install **Vercel GitHub App** dan memberikan akses ke repository tersebut.
+2. Minta owner menambahkanmu sebagai member Vercel Team, atau membuat project lalu mengundangmu.
+3. Setelah punya akses, buka project Vercel dan deploy dari branch yang disepakati.
+
+Kalau repository tidak muncul di daftar **Import Git Repository**, biasanya Vercel GitHub App belum diberi akses ke repository itu. Hanya owner/admin repository atau owner organisasi yang bisa memperbaikinya.
+
+#### Cara 2 - Fork repository
+
+1. Buka repository di GitHub, klik **Fork**.
+2. Clone fork-mu, lalu push branch `feat/midtrans-payment` ke fork tersebut.
+3. Import fork di Vercel dengan **Root Directory = `backend`**.
+4. Isi environment variable yang sama seperti Langkah 6.
+5. Catat domain Vercel hasil deploy untuk webhook Midtrans.
+
+Kekurangan: perubahan dari repository asli tidak masuk otomatis. Untuk demo sekali jalan biasanya cukup.
+
+#### Cara 3 - Deploy lewat Vercel CLI dari komputer sendiri
+
+Cara ini tidak memerlukan repository GitHub milikmu. Vercel akan meng-upload isi folder `backend` dari komputer ke project Vercel milikmu.
+
+```powershell
+# Dari root repository, pastikan branch yang benar sudah aktif
+git branch --show-current
+
+# Login ke Vercel (sekali saja)
+npx vercel login
+npx vercel whoami
+
+# Masuk ke folder backend, BUKAN root Expo
+cd backend
+
+# Deploy pertama kali; ikuti prompt untuk membuat project
+npx vercel
+
+# Deploy ke production
+npx vercel --prod
+```
+
+Penting:
+
+- Jalankan perintah dari folder `backend`, supaya Vercel mendeteksi Next.js, bukan aplikasi Expo.
+- `npx vercel` pertama kali akan membuat project baru di akun/team Vercel-mu.
+- Environment variable **tidak** otomatis diambil dari `backend/.env.local`. Isi lewat dashboard Vercel atau `npx vercel env add`.
+- Setelah environment variable diisi, jalankan `npx vercel --prod` lagi.
+- Deploy CLI bersifat manual. Setiap ada perubahan kode, jalankan `npx vercel --prod` lagi.
+- Jangan gunakan URL preview yang berubah-ubah untuk webhook Midtrans. Gunakan domain production project tersebut.
+
+Kalau ingin auto-deploy dari GitHub setelahnya, minta owner menghubungkan repository ke project Vercel atau gunakan fork.
+
 ---
 
 ## 7. Verifikasi deployment
