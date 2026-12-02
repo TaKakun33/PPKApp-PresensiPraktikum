@@ -21,7 +21,7 @@ import { checkIn, jamSesiSudahLewat, subscribeCheckInState } from '../services/a
 import { ambilStatusLokasi, hitungJarakKeLab, pesanStatusLokasi, type LokasiStatus } from '../services/lokasiService';
 import { parsingPayloadQR } from '../services/sessionCodeService';
 import { subscribeSessions } from '../services/sessionService';
-import { getLabs } from '../services/labService';
+import { getLabLocation } from '../services/labService';
 import { withTimeout } from '../services/serviceUtils';
 import { formatJam } from '../utils/format';
 import { KODE_PRESENSI_PANJANG, kodePresensiValid, normalisasiKode } from '../utils/kodePresensi';
@@ -162,12 +162,12 @@ export default function CheckInScreen({ route }: Props) {
     if (!sessionId || !labKode) return;
 
     let aktif = true;
-    withTimeout(getLabs(), BATAS_MUAT_LAB_MS)
-      .then((labs) => {
+    // Baca dokumen labs/{labKode} langsung (bukan daftar tetap) supaya lab baru buatan Aslab juga bisa dipresensi.
+    withTimeout(getLabLocation(labKode), BATAS_MUAT_LAB_MS)
+      .then((lab) => {
         if (!aktif) return;
-        const lab = labs.find((l) => l.kode === labKode);
         setLabInfo(
-          lab ? { lat: lab.lat, lng: lab.lng, radiusMeter: lab.radiusMeter, nama: lab.nama } : null
+          lab.exists ? { lat: lab.lat, lng: lab.lng, radiusMeter: lab.radiusMeter, nama: lab.nama } : null
         );
         setLabMuat('siap');
       })
