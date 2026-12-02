@@ -7,6 +7,5 @@ export default function AslabDashboardRoute() {
     <RoleGuard role="aslab">
       <AslabDashboardScreen />
     </RoleGuard>
->>>>>>> origin/main
   );
 }

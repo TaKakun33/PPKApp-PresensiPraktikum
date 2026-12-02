@@ -1,6 +1,5 @@
 // FILE MILIK PM — gate utama: cek auth → redirect ke layar yang tepat.
 // Belum login → /login | praktikan → /praktikan/home | asisten → /asisten/home | aslab → /aslab/dashboard
->>>>>>> origin/main
 import { Redirect } from 'expo-router';
 
 import { useAuth } from '../context/AuthContext';
@@ -19,4 +18,3 @@ export default function IndexScreen() {
 
   return <AuthLoadingGate message="Role profil tidak dikenali." />;
 }
->>>>>>> origin/main

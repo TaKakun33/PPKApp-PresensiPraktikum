@@ -58,7 +58,6 @@ export default function RegisterScreen() {
     if (state.profile.role === 'praktikan') return <Redirect href="/praktikan/home" />;
     if (state.profile.role === 'aslab') return <Redirect href="/aslab/dashboard" />;
     return <AuthLoadingGate message="Role profil tidak dikenali." />;
->>>>>>> origin/main
   }
 
   const clearField = (field: RegisterField) => {
