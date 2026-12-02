@@ -1,23 +1,36 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Attendance, LeaveRequest, Session } from '../lib/types';
-import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import ScreenHeader from '../components/ScreenHeader';
 import StatusBadge from '../components/StatusBadge';
-import { colors, font, layout, radius, text } from '../constants/theme';
+import { colors, font, layout, radius, status as statusTokens, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import {
   subscribeAttendanceHistory,
   subscribeLeaveHistory,
 } from '../services/historyService';
 import { labelKategori } from '../services/aiService';
-import { subscribeSessions } from '../services/sessionService';
+import { subscribeMyPayments, type PaymentRecord } from '../services/paymentService';
+import { labelTanggal, subscribeSessions } from '../services/sessionService';
+import {
+  formatMetodePembayaran,
+  formatRupiah,
+  labelStatusTransaksi,
+  type PaymentTransactionStatus,
+} from '../utils/paymentFormat';
 
-type RiwayatTab = 'presensi' | 'perizinan';
+type RiwayatTab = 'presensi' | 'perizinan' | 'pembayaran';
+
+const PAYMENT_STATUS_STYLE: Record<PaymentTransactionStatus, { bg: string; text: string }> = {
+  success: statusTokens.success,
+  pending: statusTokens.warning,
+  failed: statusTokens.danger,
+};
 
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -60,9 +73,11 @@ export default function HistoryScreen() {
   const [activeTab, setActiveTab] = useState<RiwayatTab>('presensi');
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [attLoaded, setAttLoaded] = useState(false);
   const [leaveLoaded, setLeaveLoaded] = useState(false);
+  const [paymentLoaded, setPaymentLoaded] = useState(false);
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -106,9 +121,23 @@ export default function HistoryScreen() {
       },
     );
 
+    const unsubPayments = subscribeMyPayments(
+      uid,
+      (data) => {
+        setPayments(data);
+        setPaymentLoaded(true);
+      },
+      () => {
+        setPayments([]);
+        setPaymentLoaded(true);
+      },
+      { silentPermissionDenied: true },
+    );
+
     return () => {
       unsubAtt();
       unsubLeave();
+      unsubPayments();
       unsubSessions();
     };
   }, [uid, profile, reloadKey]);
@@ -129,7 +158,7 @@ export default function HistoryScreen() {
     return Math.round((hadir / lampau.length) * 100);
   }, [sessions, attendances]);
 
-  const isLoading = Boolean(uid) && (!attLoaded || !leaveLoaded || !sessionLoaded);
+  const isLoading = Boolean(uid) && (!attLoaded || !leaveLoaded || !paymentLoaded || !sessionLoaded);
 
   if (isLoading) {
     return (
@@ -152,6 +181,7 @@ export default function HistoryScreen() {
             onRetry={() => {
               setAttLoaded(false);
               setLeaveLoaded(false);
+              setPaymentLoaded(false);
               setSessionLoaded(false);
               setError(null);
               setReloadKey((key) => key + 1);
@@ -162,26 +192,12 @@ export default function HistoryScreen() {
     );
   }
 
-  const isBothEmpty = attendances.length === 0 && leaves.length === 0;
-
-  if (isBothEmpty) {
-    return (
-      <View style={styles.screen}>
-        <ScreenHeader title="Riwayat" />
-        <View style={styles.state}>
-          <EmptyState
-            compact
-            icon="time-outline"
-            title="Belum Ada Riwayat"
-            message="Riwayat presensi dan permohonan izin kamu akan muncul di sini."
-          />
-        </View>
-      </View>
-    );
-  }
-
-  const dataAktif = activeTab === 'presensi' ? attendances : leaves;
-  const jumlahCatatan = dataAktif.length;
+  const jumlahCatatan =
+    activeTab === 'presensi'
+      ? attendances.length
+      : activeTab === 'perizinan'
+        ? leaves.length
+        : payments.length;
 
   return (
     <View style={styles.screen}>
@@ -192,7 +208,7 @@ export default function HistoryScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.segmented}>
-          {(['presensi', 'perizinan'] as const).map((tab) => {
+          {(['presensi', 'perizinan', 'pembayaran'] as const).map((tab) => {
             const active = activeTab === tab;
             return (
               <Pressable
@@ -203,7 +219,7 @@ export default function HistoryScreen() {
                 accessibilityState={{ selected: active }}
               >
                 <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                  {tab === 'presensi' ? 'Presensi' : 'Perizinan'}
+                  {tab === 'presensi' ? 'Presensi' : tab === 'perizinan' ? 'Perizinan' : 'Pembayaran'}
                 </Text>
               </Pressable>
             );
@@ -213,17 +229,58 @@ export default function HistoryScreen() {
         <View style={styles.banner}>
           <View style={styles.bannerCircle} />
           <View style={styles.bannerIcon}>
-            <Ionicons name="checkmark" size={23} color={colors.onSecondary} />
+            <Ionicons
+              name={activeTab === 'pembayaran' ? 'receipt-outline' : 'checkmark'}
+              size={23}
+              color={colors.onSecondary}
+            />
           </View>
           <View style={styles.bannerBody}>
-            <Text style={styles.bannerValue}>{persentaseHadir}%</Text>
-            <Text style={styles.bannerLabel}>tingkat kehadiran semester ini</Text>
+            <Text style={styles.bannerValue}>
+              {activeTab === 'pembayaran'
+                ? formatRupiah(
+                    payments
+                      .filter((p) => p.status === 'success')
+                      .reduce((acc, p) => acc + p.amount, 0),
+                  )
+                : `${persentaseHadir}%`}
+            </Text>
+            <Text style={styles.bannerLabel}>
+              {activeTab === 'pembayaran'
+                ? 'total pembayaran denda berhasil diverifikasi'
+                : 'tingkat kehadiran semester ini'}
+            </Text>
           </View>
         </View>
 
+        {activeTab === 'pembayaran' ? (
+          <View style={styles.paymentShortcutRow}>
+            <Pressable
+              style={({ pressed }) => [styles.paymentShortcutBtn, pressed && styles.pressed]}
+              onPress={() => router.push('/pembayaran' as never)}
+              accessibilityRole="button"
+            >
+              <Ionicons name="wallet-outline" size={16} color={colors.primaryText} />
+              <Text style={styles.paymentShortcutText}>Tagihan Denda</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.paymentShortcutBtn, pressed && styles.pressed]}
+              onPress={() => router.push('/pembayaran/riwayat' as never)}
+              accessibilityRole="button"
+            >
+              <Ionicons name="receipt-outline" size={16} color={colors.primaryText} />
+              <Text style={styles.paymentShortcutText}>Detail Riwayat</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>
-            {activeTab === 'presensi' ? 'Presensi terbaru' : 'Perizinan terbaru'}
+            {activeTab === 'presensi'
+              ? 'Presensi terbaru'
+              : activeTab === 'perizinan'
+                ? 'Perizinan terbaru'
+                : 'Riwayat pembayaran denda'}
           </Text>
           <Text style={styles.sectionCount}>{jumlahCatatan} catatan</Text>
         </View>
@@ -232,18 +289,30 @@ export default function HistoryScreen() {
           <View style={styles.emptyBox}>
             <View style={styles.emptyIcon}>
               <Ionicons
-                name={activeTab === 'presensi' ? 'checkbox-outline' : 'document-text-outline'}
+                name={
+                  activeTab === 'presensi'
+                    ? 'checkbox-outline'
+                    : activeTab === 'perizinan'
+                      ? 'document-text-outline'
+                      : 'receipt-outline'
+                }
                 size={24}
                 color={colors.text}
               />
             </View>
             <Text style={styles.emptyTitle}>
-              {activeTab === 'presensi' ? 'Belum ada presensi' : 'Belum ada pengajuan izin'}
+              {activeTab === 'presensi'
+                ? 'Belum ada presensi'
+                : activeTab === 'perizinan'
+                  ? 'Belum ada pengajuan izin'
+                  : 'Belum ada transaksi pembayaran'}
             </Text>
             <Text style={styles.emptyText}>
               {activeTab === 'presensi'
                 ? 'Catatan kehadiranmu akan muncul di sini.'
-                : 'Pengajuan izin yang kamu kirim akan muncul di sini.'}
+                : activeTab === 'perizinan'
+                  ? 'Pengajuan izin yang kamu kirim akan muncul di sini.'
+                  : 'Riwayat pembayaran denda melalui Midtrans akan tersimpan permanen di sini.'}
             </Text>
           </View>
         ) : activeTab === 'presensi' ? (
@@ -269,7 +338,7 @@ export default function HistoryScreen() {
               );
             })}
           </View>
-        ) : (
+        ) : activeTab === 'perizinan' ? (
           <View style={styles.list}>
             {leaves.map((leave) => {
               const kategori = leave.kategoriAI || (leave as any).category;
@@ -310,6 +379,52 @@ export default function HistoryScreen() {
                     </View>
                   ) : null}
                 </View>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.list}>
+            {payments.map((payment) => {
+              const badge = PAYMENT_STATUS_STYLE[payment.status];
+              const waktuTeks =
+                payment.transactionTime ||
+                formatTimestamp(payment.paidAt ?? payment.createdAt);
+              const tglTagihan = payment.tanggalSesi
+                ? labelTanggal(payment.tanggalSesi)
+                : formatTimestamp(payment.createdAt);
+
+              return (
+                <Pressable
+                  key={payment.id}
+                  onPress={() => router.push('/pembayaran/riwayat' as never)}
+                  style={({ pressed }) => [styles.leaveCard, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.leaveTop}>
+                    <View style={styles.itemIcon}>
+                      <Ionicons name="receipt-outline" size={16} color={colors.text} />
+                    </View>
+                    <View style={styles.itemBody}>
+                      <Text style={styles.itemTitle} numberOfLines={1}>
+                        {payment.praktikum}
+                        {payment.ruangan ? ` • ${payment.ruangan}` : ''}
+                      </Text>
+                      <Text style={styles.itemMeta} numberOfLines={1}>
+                        Tagihan: {tglTagihan} • {formatMetodePembayaran(payment.paymentType)}
+                      </Text>
+                    </View>
+                    <View style={[styles.paymentPill, { backgroundColor: badge.bg }]}>
+                      <Text style={[styles.paymentPillText, { color: badge.text }]}>
+                        {labelStatusTransaksi(payment.status)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.paymentMetaRow}>
+                    <Text style={styles.itemMeta}>Waktu transaksi: {waktuTeks}</Text>
+                    <Text style={styles.paymentAmount}>{formatRupiah(payment.amount)}</Text>
+                  </View>
+                </Pressable>
               );
             })}
           </View>
@@ -468,4 +583,32 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 14, fontFamily: font.bold, color: colors.text },
   emptyText: { fontSize: 12, lineHeight: 17, fontFamily: font.medium, textAlign: 'center', color: colors.textSecondary },
+  pressed: { opacity: 0.85 },
+  paymentShortcutRow: { flexDirection: 'row', gap: 8 },
+  paymentShortcutBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  paymentShortcutText: { fontSize: 12.5, fontFamily: font.bold, color: colors.primaryText },
+  paymentPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+  },
+  paymentPillText: { fontSize: 11, fontFamily: font.bold },
+  paymentMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  paymentAmount: { fontSize: 14, fontFamily: font.extraBold, color: colors.text },
 });
