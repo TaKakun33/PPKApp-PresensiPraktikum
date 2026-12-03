@@ -1,15 +1,21 @@
-// Layar daftar kelas yang diampu Asprak (read-only).
-// Distribusi kelas, penugasan Asprak, dan pengelolaan peserta dilakukan oleh Aslab (SRS-40/41).
+// Layar Kelas Saya untuk Asprak:
+// - Asprak dapat menambah & menghapus kelas yang diampunya (kode fleksibel A1–F2 / A–E) lewat backend Admin SDK.
+// - Distribusi praktikan & penugasan partner Asprak tetap dikelola oleh Aslab (SRS-40/41).
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
@@ -17,17 +23,20 @@ import {
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
+import PrimaryButton from '../components/PrimaryButton';
 import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
-import { MAKS_ASISTEN_KELAS } from '../lib/constants';
+import { KODE_KELAS, kodeKelasValid, MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc, Profile } from '../lib/types';
 import {
+  getDaftarPraktikum,
   getNamaPengguna,
   labelKelas,
   pesanFirestore,
   subscribeClassesForAsisten,
   subscribePesertaKelas,
 } from '../services/classService';
+import { buatKelasBackend, hapusKelasBackend } from '../services/labDistributionService';
 
 const urutNama = <T,>(items: T[], nama: (item: T) => string) =>
   [...items].sort((a, b) => nama(a).localeCompare(nama(b), 'id'));
@@ -108,6 +117,127 @@ function PesertaPanel({ cls }: { cls: ClassDoc }) {
   );
 }
 
+function TambahKelasModal({ onClose }: { onClose: () => void }) {
+  const [praktikum, setPraktikum] = useState('');
+  const [kode, setKode] = useState('A1');
+  const [saran, setSaran] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getDaftarPraktikum()
+      .then(setSaran)
+      .catch(() => setSaran([]));
+  }, []);
+
+  const simpan = async () => {
+    const nama = praktikum.trim().replace(/\s+/g, ' ');
+    const kodeBersih = kode.trim().toUpperCase();
+    if (!nama) {
+      setError('Nama praktikum wajib diisi.');
+      return;
+    }
+    if (!kodeKelasValid(kodeBersih)) {
+      setError('Kode kelas tidak valid. Gunakan format A1–F2 atau A–E.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await buatKelasBackend({ praktikum: nama, kode: kodeBersih });
+      onClose();
+    } catch (e) {
+      setError((e as Error)?.message || 'Gagal menambah kelas.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
+        <View style={styles.modal}>
+          <Text style={styles.modalTitle}>Tambah Kelas</Text>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalBody}>
+            <Text style={styles.label}>Mata Kuliah Praktikum</Text>
+            <TextInput
+              style={styles.input}
+              value={praktikum}
+              onChangeText={setPraktikum}
+              placeholder="Contoh: Basis Data"
+              placeholderTextColor={colors.placeholder}
+            />
+            {saran.length > 0 ? (
+              <View style={styles.saranRow}>
+                {saran.slice(0, 8).map((item) => (
+                  <Pressable
+                    key={item}
+                    onPress={() => setPraktikum(item)}
+                    style={styles.saran}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.saranText} numberOfLines={1}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            <Text style={styles.label}>Kode Kelas (A1–F2 atau A–E)</Text>
+            <TextInput
+              style={styles.input}
+              value={kode}
+              onChangeText={(v) => setKode(v.trim().toUpperCase().slice(0, 2))}
+              placeholder="A1"
+              placeholderTextColor={colors.placeholder}
+              autoCapitalize="characters"
+            />
+            <View style={styles.saranRow}>
+              {KODE_KELAS.map((k) => {
+                const aktif = kode.toUpperCase() === k;
+                return (
+                  <Pressable
+                    key={k}
+                    onPress={() => setKode(k)}
+                    style={[styles.kodeChip, aktif && styles.kodeChipAktif]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.kodeChipText, aktif && styles.kodeChipTextAktif]}>{k}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {error ? <Text style={[styles.info, { color: colors.danger }]}>{error}</Text> : null}
+          </ScrollView>
+
+          <View style={styles.modalActions}>
+            <PrimaryButton
+              label="Batal"
+              variant="secondary"
+              onPress={onClose}
+              disabled={saving}
+              style={styles.modalButton}
+            />
+            <PrimaryButton
+              label="Tambah"
+              onPress={() => void simpan()}
+              loading={saving}
+              disabled={saving}
+              style={styles.modalButton}
+            />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 function useNamaPengampu(classes: ClassDoc[] | null): Record<string, string> {
   const [nama, setNama] = useState<Record<string, string>>({});
   const key = [...new Set((classes ?? []).flatMap((c) => c.asistenIds))].sort().join('|');
@@ -132,6 +262,8 @@ export default function ManageClassScreen() {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const namaPengampu = useNamaPengampu(classes);
 
   useEffect(() => {
@@ -180,6 +312,31 @@ export default function ManageClassScreen() {
     );
   }
 
+  const konfirmasiHapus = (cls: ClassDoc) => {
+    Alert.alert(
+      'Hapus kelas?',
+      `${labelKelas(cls)} (${cls.praktikum}) akan dihapus beserta daftar pesertanya.`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingId(cls.id);
+            try {
+              await hapusKelasBackend(cls.id);
+              if (openId === cls.id) setOpenId(null);
+            } catch (e) {
+              Alert.alert('Gagal menghapus', (e as Error)?.message || 'Kelas tidak dapat dihapus.');
+            } finally {
+              setDeletingId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <View style={styles.container}>
       {header}
@@ -194,13 +351,21 @@ export default function ManageClassScreen() {
             <View style={styles.header}>
               <View style={styles.flex}>
                 <Text style={styles.title}>Kelas yang Kamu Ampu</Text>
-                <Text style={styles.subtitle}>{classes.length} kelas ditugaskan</Text>
+                <Text style={styles.subtitle}>{classes.length} kelas aktif</Text>
               </View>
+              <PrimaryButton
+                label="Kelas"
+                size="sm"
+                icon="add"
+                onPress={() => setFormOpen(true)}
+                accessibilityLabel="Tambah kelas baru"
+                style={styles.addClassButton}
+              />
             </View>
             <View style={styles.infoBanner}>
               <Ionicons name="information-circle-outline" size={16} color={colors.secondaryText} />
               <Text style={styles.infoBannerText}>
-                Pembuatan kelas, distribusi Asprak, dan pengelolaan peserta diatur oleh Aslab.
+                Kamu bisa menambah/menghapus kelas yang diampu (kode A1–F2 / A–E). Distribusi peserta &amp; Asprak dikelola Aslab.
               </Text>
             </View>
           </View>
@@ -209,11 +374,12 @@ export default function ManageClassScreen() {
           <EmptyState
             icon="people-outline"
             title="Belum ada kelas"
-            message="Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab untuk penugasan kelas."
+            message="Tekan tombol + Kelas untuk menambah kelas baru, atau tunggu penugasan dari Aslab."
           />
         }
         renderItem={({ item }) => {
           const open = openId === item.id;
+          const sedangHapus = deletingId === item.id;
           return (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>{labelKelas(item)}</Text>
@@ -244,12 +410,30 @@ export default function ManageClassScreen() {
                     {open ? 'Sembunyikan Peserta' : 'Lihat Peserta'}
                   </Text>
                 </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.action,
+                    styles.actionDanger,
+                    pressed && styles.actionPressed,
+                    sedangHapus && styles.disabled,
+                  ]}
+                  disabled={sedangHapus}
+                  onPress={() => konfirmasiHapus(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hapus ${labelKelas(item)}`}
+                >
+                  <Ionicons name="trash-outline" size={15} color={colors.danger} />
+                  <Text style={[styles.actionText, { color: colors.danger }]}>
+                    {sedangHapus ? 'Menghapus...' : 'Hapus'}
+                  </Text>
+                </Pressable>
               </View>
               {open ? <PesertaPanel cls={item} /> : null}
             </View>
           );
         }}
       />
+      {formOpen ? <TambahKelasModal onClose={() => setFormOpen(false)} /> : null}
     </View>
   );
 }
@@ -262,6 +446,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   title: { fontSize: 19, fontFamily: font.extraBold, color: colors.text },
   subtitle: { ...text.caption },
+  addClassButton: { minHeight: 40, paddingHorizontal: 14 },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -302,8 +487,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   actionPrimary: { backgroundColor: colors.tint, borderColor: colors.tint },
+  actionDanger: { borderColor: colors.border, backgroundColor: colors.surface },
   actionPressed: { opacity: 0.75 },
   actionText: { fontSize: 12, fontFamily: font.semibold },
+  disabled: { opacity: 0.5 },
   panel: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border, gap: 8 },
   panelLoading: { paddingVertical: 12 },
   daftarGulir: { gap: 2 },
@@ -321,4 +508,45 @@ const styles = StyleSheet.create({
   pesertaInitial: { fontSize: 13, fontFamily: font.extraBold, color: colors.secondaryText },
   pesertaNama: { fontSize: 14, fontFamily: font.semibold, color: colors.text },
   pesertaNim: { ...text.caption },
+  backdrop: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: colors.overlay },
+  modal: { maxHeight: '85%', backgroundColor: colors.card, borderRadius: 24, padding: 20, gap: 10 },
+  modalTitle: { fontSize: 18, fontFamily: font.extraBold, color: colors.text },
+  modalBody: { gap: 8 },
+  label: { ...text.bodyStrong, color: colors.textSecondary, marginTop: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.input,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontFamily: font.medium,
+    color: colors.text,
+    backgroundColor: colors.card,
+  },
+  saranRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  saran: {
+    maxWidth: '100%',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.tint,
+  },
+  saranText: { fontSize: 12, fontFamily: font.semibold, color: colors.secondaryText },
+  kodeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  kodeChipAktif: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  kodeChipText: { fontSize: 12, fontFamily: font.semibold, color: colors.text },
+  kodeChipTextAktif: { color: colors.onPrimary },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  modalButton: { flex: 1, minHeight: 46, paddingHorizontal: 12 },
 });
