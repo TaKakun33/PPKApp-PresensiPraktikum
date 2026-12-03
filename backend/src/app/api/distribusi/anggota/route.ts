@@ -12,12 +12,12 @@ export async function OPTIONS() {
 
 export async function GET(req: Request) {
   try {
-    await verifikasiAslab(req);
+    const actor = await verifikasiAslab(req);
     const url = new URL(req.url);
     const kelasId = (url.searchParams.get('kelasId') ?? '').trim();
     const jenis = url.searchParams.get('jenis') === 'asprak' ? 'asprak' : 'praktikan';
     if (!kelasId) throw new HttpError(400, 'distribusi/invalid-kelas', 'Parameter kelasId wajib diisi.');
-    return jsonResponse({ ok: true, anggota: await anggotaKelas(kelasId, jenis) });
+    return jsonResponse({ ok: true, anggota: await anggotaKelas(kelasId, jenis, actor) });
   } catch (err) {
     if (err instanceof HttpError) {
       return jsonResponse({ ok: false, code: err.code, message: err.message }, err.status);
