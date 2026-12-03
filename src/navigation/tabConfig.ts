@@ -30,6 +30,6 @@ export const ASLAB_TABS: TabDef[] = [
   { name: 'dashboard', title: 'Dashboard', icon: 'grid-outline' },
   { name: 'labs', title: 'Lab', icon: 'flask-outline' },
   { name: 'kelas', title: 'Kelas', icon: 'school-outline' },
-  { name: 'distribusi', title: 'Distribusi', icon: 'people-outline' },
   { name: 'pengguna', title: 'Pengguna', icon: 'person-circle-outline' },
+  { name: 'distribusi', title: 'Distribusi', icon: 'people-outline' },
 ];
