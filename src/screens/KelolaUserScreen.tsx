@@ -2,6 +2,7 @@
 // Mode "Pilih": centang beberapa pengguna (atau Pilih semua hasil filter) lalu tangguhkan/aktifkan/hapus sekaligus.
 // Penghapusan menghapus akun Firebase Auth + data Firestore-nya lewat backend (src/services/userManagementService.ts).
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { collection, getDocs } from '@react-native-firebase/firestore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,7 +20,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
+import ScreenHeader from '../components/ScreenHeader';
+import Segmen from '../components/Segmen';
 import { colors, font, layout, radius, text } from '../constants/theme';
+import { db } from '../lib/firebase';
 import {
   ambilDaftarPengguna,
   hapusPengguna,
@@ -27,6 +31,7 @@ import {
   type Pengguna,
   type RolePengguna,
 } from '../services/userManagementService';
+import { hapusAnggotaKelas } from '../services/labDistributionService';
 
 type Filter = 'semua' | RolePengguna | 'ditangguhkan';
 
@@ -34,10 +39,40 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'semua', label: 'Semua' },
   { key: 'praktikan', label: 'Praktikan' },
   { key: 'asisten', label: 'Asisten' },
-  { key: 'ditangguhkan', label: 'Ditangguhkan' },
+  { key: 'ditangguhkan', label: 'Tangguh' },
 ];
 
+const SEMUA_MATKUL = '__semua__';
+const singkatMatkul = (nama: string) => nama.replace(/^Praktikum\s+/i, '');
+
 const LABEL_ROLE: Record<RolePengguna, string> = { praktikan: 'Praktikan', asisten: 'Asisten' };
+
+/** Keanggotaan kelas satu pengguna: mata kuliah + kode kelas (A, A1, A2, ...). Kelas induk = huruf pertama. */
+type Keanggotaan = { praktikum: string; kode: string; kelasId: string; jenis: 'praktikan' | 'asprak' };
+
+/** "Praktikum ML A1, Praktikum PPK B" — daftar keanggotaan singkat untuk pesan konfirmasi. */
+function daftarKelas(list: Keanggotaan[]): string {
+  return [...new Set(list.map((k) => `${k.praktikum} ${k.kode}`))].join(', ');
+}
+
+/** Baca semua kelas lalu petakan uid → kelas yang diikuti (praktikan) atau diampu (Asprak). */
+async function ambilKeanggotaan(): Promise<Map<string, Keanggotaan[]>> {
+  const snap = await getDocs(collection(db, 'classes'));
+  const peta = new Map<string, Keanggotaan[]>();
+  snap.docs.forEach((d) => {
+    const v = (d.data() ?? {}) as { praktikum?: string; kode?: string; namaKelas?: string; pesertaIds?: string[]; asistenIds?: string[] };
+    const dasar = {
+      praktikum: v.praktikum || d.id.split('_')[0],
+      kode: (v.kode || v.namaKelas || d.id.split('_').pop() || '?').toUpperCase(),
+      kelasId: d.id,
+    };
+    const tambah = (uid: string, jenis: Keanggotaan['jenis']) =>
+      peta.set(uid, [...(peta.get(uid) ?? []), { ...dasar, jenis }]);
+    (v.pesertaIds ?? []).forEach((uid) => tambah(uid, 'praktikan'));
+    (v.asistenIds ?? []).forEach((uid) => tambah(uid, 'asprak'));
+  });
+  return peta;
+}
 
 export default function KelolaUserScreen() {
   const insets = useSafeAreaInsets();
@@ -50,11 +85,17 @@ export default function KelolaUserScreen() {
   const [modePilih, setModePilih] = useState(false);
   const [terpilih, setTerpilih] = useState<Set<string>>(new Set());
   const [progres, setProgres] = useState<{ selesai: number; total: number } | null>(null);
+  // Pratinjau mahasiswa per kelas: filter mata kuliah lalu kelas induk (A = A + A1 + A2).
+  const [keanggotaan, setKeanggotaan] = useState<Map<string, Keanggotaan[]>>(new Map());
+  const [filterMatkul, setFilterMatkul] = useState<string | null>(null);
+  const [filterKelas, setFilterKelas] = useState<string | null>(null);
 
   const muat = useCallback(async (mode: 'awal' | 'refresh') => {
     if (mode === 'refresh') setRefreshing(true);
     try {
-      setUsers(await ambilDaftarPengguna());
+      const [daftar, peta] = await Promise.all([ambilDaftarPengguna(), ambilKeanggotaan().catch(() => null)]);
+      setUsers(daftar);
+      if (peta) setKeanggotaan(peta);
       setError(null);
     } catch (e) {
       setError((e as Error)?.message || 'Gagal memuat daftar pengguna.');
@@ -71,10 +112,27 @@ export default function KelolaUserScreen() {
     const q = cari.trim().toLowerCase();
     return (users ?? []).filter((u) => {
       if (filter === 'ditangguhkan' ? !u.suspended : filter !== 'semua' && u.role !== filter) return false;
+      if (filterMatkul) {
+        const kelasUser = (keanggotaan.get(u.uid) ?? []).filter((k) => k.praktikum === filterMatkul);
+        if (kelasUser.length === 0) return false;
+        if (filterKelas && !kelasUser.some((k) => k.kode.charAt(0) === filterKelas)) return false;
+      }
       if (!q) return true;
       return [u.nama, u.email, u.nim ?? ''].some((v) => v.toLowerCase().includes(q));
     });
-  }, [users, filter, cari]);
+  }, [users, filter, cari, filterMatkul, filterKelas, keanggotaan]);
+
+  const daftarMatkul = useMemo(
+    () => [...new Set([...keanggotaan.values()].flat().map((k) => k.praktikum))].sort((a, b) => a.localeCompare(b, 'id')),
+    [keanggotaan],
+  );
+  const daftarKelasInduk = useMemo(
+    () =>
+      filterMatkul
+        ? [...new Set([...keanggotaan.values()].flat().filter((k) => k.praktikum === filterMatkul).map((k) => k.kode.charAt(0)))].sort()
+        : [],
+    [keanggotaan, filterMatkul],
+  );
 
   const jumlah = (f: Filter) =>
     (users ?? []).filter((u) => (f === 'semua' ? true : f === 'ditangguhkan' ? u.suspended : u.role === f)).length;
@@ -108,9 +166,14 @@ export default function KelolaUserScreen() {
   };
 
   const hapus = (u: Pengguna) => {
+    const kelasUser = keanggotaan.get(u.uid) ?? [];
+    const matkulUser = [...new Set(kelasUser.map((k) => k.praktikum))];
     Alert.alert(
-      'Hapus pengguna permanen?',
-      `${u.nama} (${u.email}) akan dihapus dari Firebase Authentication dan Firestore, termasuk keanggotaan kelasnya. Tindakan ini TIDAK dapat dibatalkan. Riwayat presensi yang sudah tercatat tetap disimpan sebagai arsip.`,
+      'Hapus AKUN permanen?',
+      (matkulUser.length > 1 || (filterMatkul && matkulUser.some((m) => m !== filterMatkul))
+        ? `⚠ Akun ini terdaftar di ${matkulUser.length} mata kuliah: ${daftarKelas(kelasUser)}. Menghapus akun akan mengeluarkannya dari SEMUA mata kuliah tersebut. Untuk melepas dari satu mata kuliah saja, pakai "Keluarkan dari …" (mode Pilih).\n\n`
+        : '') +
+        `${u.nama} (${u.email}) akan dihapus dari Firebase Authentication dan Firestore, termasuk keanggotaan kelasnya. Tindakan ini TIDAK dapat dibatalkan. Riwayat presensi yang sudah tercatat tetap disimpan sebagai arsip.`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -213,15 +276,60 @@ export default function KelolaUserScreen() {
 
   const massalHapus = () => {
     if (dipilih.length === 0) return;
+    // Hitung mata kuliah LAIN (di luar filter) yang ikut terdampak bila akun dihapus.
+    const lain = new Map<string, number>();
+    dipilih.forEach((u) => {
+      const matkulUser = new Set((keanggotaan.get(u.uid) ?? []).map((k) => k.praktikum));
+      matkulUser.forEach((m) => {
+        if (m !== filterMatkul) lain.set(m, (lain.get(m) ?? 0) + 1);
+      });
+    });
+    const peringatan =
+      filterMatkul && lain.size > 0
+        ? `⚠ ${[...lain.entries()].map(([m, n]) => `${n} akun juga terdaftar di ${m}`).join('; ')}. Menghapus AKUN akan mengeluarkan mereka dari SEMUA mata kuliah, bukan hanya ${filterMatkul}. Untuk melepas dari ${filterMatkul} saja, pakai tombol "Keluarkan dari ${singkatMatkul(filterMatkul)}".\n\n`
+        : '';
     Alert.alert(
-      `Hapus ${dipilih.length} pengguna permanen?`,
-      'Semua akun terpilih akan dihapus dari Firebase Authentication dan Firestore, termasuk keanggotaan kelasnya. Tindakan ini TIDAK dapat dibatalkan. Riwayat presensi yang sudah tercatat tetap disimpan sebagai arsip.',
+      `Hapus ${dipilih.length} AKUN permanen?`,
+      peringatan +
+        'Semua akun terpilih akan dihapus dari Firebase Authentication dan Firestore, termasuk keanggotaan kelasnya. Tindakan ini TIDAK dapat dibatalkan. Riwayat presensi yang sudah tercatat tetap disimpan sebagai arsip.',
       [
         { text: 'Batal', style: 'cancel' },
         {
           text: 'Hapus Permanen',
           style: 'destructive',
           onPress: () => jalankanMassal(dipilih, (u) => hapusPengguna(u.uid), 'Penghapusan selesai'),
+        },
+      ],
+    );
+  };
+
+  /** Lepas pengguna terpilih dari kelas mata kuliah yang sedang difilter saja; akun & matkul lain tetap utuh. */
+  const massalKeluarkan = () => {
+    if (!filterMatkul) return;
+    const target = dipilih.filter((u) => (keanggotaan.get(u.uid) ?? []).some((k) => k.praktikum === filterMatkul));
+    if (target.length === 0) {
+      Alert.alert('Tidak ada yang dikeluarkan', `Pengguna terpilih tidak terdaftar di ${filterMatkul}.`);
+      return;
+    }
+    Alert.alert(
+      `Keluarkan ${target.length} pengguna dari ${filterMatkul}?`,
+      `Mereka hanya dilepas dari kelas ${filterMatkul}. Akun tetap ada dan keanggotaan di mata kuliah lain tidak berubah. Asprak terakhir di sebuah kelompok tidak bisa dilepas.`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Keluarkan',
+          style: 'destructive',
+          onPress: () =>
+            jalankanMassal(
+              target,
+              async (u) => {
+                const kelasMatkul = (keanggotaan.get(u.uid) ?? []).filter((k) => k.praktikum === filterMatkul);
+                for (const k of kelasMatkul) {
+                  await hapusAnggotaKelas({ kelasId: k.kelasId, uid: u.uid, jenis: k.jenis });
+                }
+              },
+              `Dikeluarkan dari ${filterMatkul}`,
+            ),
         },
       ],
     );
@@ -244,98 +352,114 @@ export default function KelolaUserScreen() {
 
   return (
     <View style={styles.screen}>
+      {/* Kepala (judul, cari, filter, pilih semua) tetap diam; hanya daftar pengguna yang di-scroll. */}
+      <ScreenHeader title="Kelola Pengguna" />
+      <View style={[styles.content, { paddingTop: 12 }]}>
+      <View style={styles.headerBlock}>
+
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+        <Text style={styles.ringkasan}>
+          {jumlah('praktikan')} praktikan · {jumlah('asisten')} asisten · {jumlah('ditangguhkan')} ditangguhkan
+        </Text>
+        {/* Tombol Pilih di samping pencarian: biasanya dipakai setelah mencari/memfilter. */}
+        <View style={styles.cariBaris}>
+          <View style={[styles.searchBox, styles.flex]}>
+            <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
+            <TextInput
+              style={styles.searchInput}
+              value={cari}
+              onChangeText={setCari}
+              placeholder="Cari nama, email, atau NIM"
+              placeholderTextColor={colors.placeholder}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Cari pengguna"
+            />
+          </View>
+          <Pressable
+            onPress={() => (modePilih ? keluarModePilih() : setModePilih(true))}
+            disabled={sibukMassal}
+            style={({ pressed }) => [styles.pilihBtn, modePilih && styles.pilihBtnAktif, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel={modePilih ? 'Selesai memilih' : 'Pilih beberapa pengguna'}
+          >
+            <Ionicons
+              name={modePilih ? 'close' : 'checkbox-outline'}
+              size={15}
+              color={modePilih ? colors.onPrimary : colors.primaryText}
+            />
+            <Text style={[styles.pilihText, modePilih && { color: colors.onPrimary }]}>
+              {modePilih ? 'Selesai' : 'Pilih'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <Segmen
+          opsi={FILTERS.map((f) => ({ key: f.key, label: f.label, sub: String(jumlah(f.key)) }))}
+          aktif={filter}
+          onPilih={(k) => setFilter(k as Filter)}
+        />
+
+        {daftarMatkul.length > 0 ? (
+          <Segmen
+            opsi={[
+              { key: SEMUA_MATKUL, label: 'Semua matkul' },
+              ...daftarMatkul.map((m) => ({ key: m, label: m.replace(/^Praktikum\s+/i, '') })),
+            ]}
+            aktif={filterMatkul ?? SEMUA_MATKUL}
+            onPilih={(k) => {
+              setFilterMatkul(k === SEMUA_MATKUL ? null : k);
+              setFilterKelas(null);
+            }}
+          />
+        ) : null}
+
+        {filterMatkul && daftarKelasInduk.length > 0 ? (
+          <Segmen
+            opsi={[{ key: SEMUA_MATKUL, label: 'Semua' }, ...daftarKelasInduk.map((h) => ({ key: h, label: h }))]}
+            aktif={filterKelas ?? SEMUA_MATKUL}
+            onPilih={(k) => setFilterKelas(k === SEMUA_MATKUL ? null : k)}
+          />
+        ) : null}
+
+        {filterMatkul ? (
+          <Text style={styles.sub}>
+            {tampil.length} pengguna di {filterMatkul}
+            {filterKelas ? ` · Kelas ${filterKelas} (gabungan ${filterKelas}, ${filterKelas}1, ${filterKelas}2, …)` : ''}
+          </Text>
+        ) : null}
+
+        {modePilih ? (
+          <Pressable
+            onPress={togglePilihSemua}
+            disabled={tampil.length === 0 || sibukMassal}
+            style={styles.semuaRow}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: semuaTerpilih }}
+            accessibilityLabel="Pilih semua pengguna yang tampil"
+          >
+            <Ionicons
+              name={semuaTerpilih ? 'checkbox' : 'square-outline'}
+              size={22}
+              color={semuaTerpilih ? colors.primary : colors.textSecondary}
+            />
+            <Text style={styles.semuaText}>
+              Pilih semua ({tampil.length}) · {terpilih.size} terpilih
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+      </View>
       <FlatList
         style={styles.flex}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16, paddingBottom: layout.tabBarSpace + (modePilih ? 90 : 0) }]}
+        contentContainerStyle={[styles.content, { paddingTop: 4, paddingBottom: layout.tabBarSpace + (modePilih ? 90 : 0) }]}
         data={tampil}
         extraData={`${modePilih}:${terpilih.size}:${sibukMassal}`}
         keyExtractor={(u) => u.uid}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => muat('refresh')} />}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
-        ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            <View style={styles.titleRow}>
-              <Text style={[styles.title, styles.flex]} accessibilityRole="header">
-                Kelola Pengguna
-              </Text>
-              <Pressable
-                onPress={() => (modePilih ? keluarModePilih() : setModePilih(true))}
-                disabled={sibukMassal}
-                style={({ pressed }) => [styles.pilihBtn, modePilih && styles.pilihBtnAktif, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel={modePilih ? 'Selesai memilih' : 'Pilih beberapa pengguna'}
-              >
-                <Ionicons
-                  name={modePilih ? 'close' : 'checkbox-outline'}
-                  size={15}
-                  color={modePilih ? colors.onPrimary : colors.primaryText}
-                />
-                <Text style={[styles.pilihText, modePilih && { color: colors.onPrimary }]}>
-                  {modePilih ? 'Selesai' : 'Pilih'}
-                </Text>
-              </Pressable>
-            </View>
-            <Text style={styles.subtitle}>
-              {jumlah('praktikan')} praktikan · {jumlah('asisten')} asisten · {jumlah('ditangguhkan')} ditangguhkan
-            </Text>
-
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
-              <TextInput
-                style={styles.searchInput}
-                value={cari}
-                onChangeText={setCari}
-                placeholder="Cari nama, email, atau NIM"
-                placeholderTextColor={colors.placeholder}
-                autoCapitalize="none"
-                autoCorrect={false}
-                accessibilityLabel="Cari pengguna"
-              />
-            </View>
-
-            <View style={styles.filterRow}>
-              {FILTERS.map((f) => {
-                const aktif = filter === f.key;
-                return (
-                  <Pressable
-                    key={f.key}
-                    onPress={() => setFilter(f.key)}
-                    style={[styles.chip, aktif && styles.chipAktif]}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: aktif }}
-                  >
-                    <Text style={[styles.chipText, aktif && styles.chipTextAktif]}>
-                      {f.label} ({jumlah(f.key)})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {modePilih ? (
-              <Pressable
-                onPress={togglePilihSemua}
-                disabled={tampil.length === 0 || sibukMassal}
-                style={styles.semuaRow}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: semuaTerpilih }}
-                accessibilityLabel="Pilih semua pengguna yang tampil"
-              >
-                <Ionicons
-                  name={semuaTerpilih ? 'checkbox' : 'square-outline'}
-                  size={22}
-                  color={semuaTerpilih ? colors.primary : colors.textSecondary}
-                />
-                <Text style={styles.semuaText}>
-                  Pilih semua ({tampil.length}) · {terpilih.size} terpilih
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        }
         ListEmptyComponent={
           <EmptyState
             icon="people-outline"
@@ -374,6 +498,14 @@ export default function KelolaUserScreen() {
                   {u.nim ? (
                     <Text style={styles.sub} numberOfLines={1}>
                       NIM {u.nim}
+                    </Text>
+                  ) : null}
+                  {(keanggotaan.get(u.uid) ?? []).length > 0 ? (
+                    <Text style={styles.kelasText} numberOfLines={2}>
+                      {(keanggotaan.get(u.uid) ?? [])
+                        .filter((k) => !filterMatkul || k.praktikum === filterMatkul)
+                        .map((k) => `${k.praktikum} ${k.kode}`)
+                        .join(' · ')}
                     </Text>
                   ) : null}
                 </View>
@@ -443,6 +575,19 @@ export default function KelolaUserScreen() {
           ) : (
             <>
               <Text style={styles.barText}>{terpilih.size} dipilih</Text>
+              {filterMatkul ? (
+                <Pressable
+                  onPress={massalKeluarkan}
+                  disabled={terpilih.size === 0}
+                  style={({ pressed }) => [styles.barBtn, styles.barBtnLebar, pressed && styles.pressed, terpilih.size === 0 && styles.disabled]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="exit-outline" size={15} color={colors.primaryText} />
+                  <Text style={styles.barBtnText} numberOfLines={1}>
+                    Keluarkan dari {singkatMatkul(filterMatkul)} ({terpilih.size}) · akun tetap ada
+                  </Text>
+                </Pressable>
+              ) : null}
               <View style={styles.barActions}>
                 <Pressable
                   onPress={() => massalTangguh(true)}
@@ -538,6 +683,8 @@ const styles = StyleSheet.create({
   barText: { fontSize: 13, fontFamily: font.semibold, color: colors.text },
   barBtnText: { fontSize: 12, fontFamily: font.bold, color: colors.primaryText, flexShrink: 1 },
   barActions: { flexDirection: 'row', gap: 8 },
+  // Tombol "Keluarkan dari …" satu baris penuh di atas tombol aksi lain.
+  barBtnLebar: { flex: 0, alignSelf: 'stretch', marginBottom: 2, backgroundColor: colors.tint, borderColor: colors.primary },
   barBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -553,6 +700,8 @@ const styles = StyleSheet.create({
   },
   subtitle: { ...text.caption },
   errorText: { ...text.caption, color: colors.danger },
+  ringkasan: { ...text.caption },
+  cariBaris: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -576,6 +725,7 @@ const styles = StyleSheet.create({
   chipAktif: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { fontSize: 12, fontFamily: font.semibold, color: colors.textSecondary },
   chipTextAktif: { color: colors.onPrimary },
+  kelasText: { fontSize: 12, fontFamily: font.semibold, color: colors.primaryText, marginTop: 2 },
   separator: { height: 10 },
   card: {
     padding: 14,
