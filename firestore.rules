@@ -195,18 +195,16 @@ service cloud.firestore {
     //          per operasi); pengguna hanya namanya sendiri.
     // - Hapus: tidak boleh.
     match /users/{uid} {
+      // Privasi (P1-04): setiap pengguna membaca profil sendiri; Asisten/Praktikan hanya boleh membaca
+      // profil ber-role `asisten` (untuk menampilkan nama asisten pengampu). Profil praktikan/Aslab
+      // pengguna lain tidak dapat diakses lintas akun; daftar peserta kelas dibaca via classes/{id}/peserta.
       allow get: if signedIn() && (
         request.auth.uid == uid
-        || isAsisten()
-        || (isPraktikan() && resource.data.role == 'asisten')
+        || (hasOperationalRole() && resource.data.role == 'asisten')
       );
 
-      // List dibatasi: hanya query yang menyaring role == 'praktikan' dan memakai limit <= 10
-      // (dipakai pencarian praktikan berdasarkan awalan NIM / nama di Kelola Kelas). Data asisten
-      // lain tidak ikut terbaca, dan daftar peserta kelas dibaca per dokumen (get), bukan query.
-      allow list: if isAsisten()
-        && request.query.limit <= 10
-        && resource.data.role == 'praktikan';
+      // Enumerasi daftar pengguna dari klien diblokir; distribusi anggota berjalan lewat backend Admin SDK.
+      allow list: if false;
 
       allow create: if signedIn()
         && request.auth.uid == uid
@@ -232,34 +230,9 @@ service cloud.firestore {
             && isAllowedAssistantEmail())
         );
 
-      // Kelas yang DITAMBAHKAN ke praktikan wajib diampu asisten yang melakukannya (pembuat atau
-      // partner), mencegah asisten memasukkan praktikan ke kelas asisten lain.
-      // Kelas yang dihapus dari kelasIds tidak dicek kepemilikannya: kelasnya mungkin sudah dihapus.
-      // Ditulis tanpa pemotongan list / perbandingan urutan supaya tidak rapuh:
-      //   (a) tidak ada kelas baru (hanya mengeluarkan satu kelas / tanpa perubahan), atau
-      //   (b) daftar lama masih utuh, ukuran bertambah tepat 1, dan elemen TERAKHIR (yang ditambahkan
-      //       arrayUnion) belum ada di daftar lama serta kelasnya milik asisten ini.
-      allow update: if isAsisten()
-        && resource.data.role == 'praktikan'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kelasIds'])
-        && request.resource.data.kelasIds is list
-        && (
-          (
-            request.resource.data.kelasIds.toSet().hasOnly(resource.data.get('kelasIds', []))
-            && resource.data.get('kelasIds', []).toSet().difference(request.resource.data.kelasIds.toSet()).size() <= 1
-          )
-          || (
-            request.resource.data.kelasIds.toSet().hasAll(resource.data.get('kelasIds', []))
-            && request.resource.data.kelasIds.size() == resource.data.get('kelasIds', []).size() + 1
-            && !(request.resource.data.kelasIds[request.resource.data.kelasIds.size() - 1]
-                 in resource.data.get('kelasIds', []))
-            && request.auth.uid in asistenIdsOf(
-                 classOf(request.resource.data.kelasIds[request.resource.data.kelasIds.size() - 1]))
-          )
-        );
-
-      // Asisten/Praktikan boleh mengubah NAMA sendiri; Aslab hanya memiliki akses baca profil.
-      // Email, NIM, peran, dan kelasIds tidak bisa diubah melalui jalur ini.
+      // Perubahan kelasIds praktikan hanya dilakukan oleh backend Admin SDK (/api/distribusi/*).
+      // Asisten/Praktikan hanya boleh mengubah NAMA sendiri; Aslab hanya memiliki akses baca profil.
+      // Email, NIM, peran, dan kelasIds tidak bisa diubah melalui jalur klien.
       allow update: if hasOperationalRole()
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nama'])
@@ -371,24 +344,7 @@ service cloud.firestore {
           )
         );
 
-      // Asisten: hanya koordinat + radius (tidak berubah dari sebelumnya).
-      allow update: if isAsisten()
-        && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['lat', 'lng', 'radiusMeter', 'diperbaruiOleh', 'diperbaruiPada'])
-        && request.resource.data.keys()
-            .hasAll(['lat', 'lng', 'radiusMeter', 'diperbaruiOleh', 'diperbaruiPada'])
-        && request.resource.data.lat is number
-        && request.resource.data.lat >= -90
-        && request.resource.data.lat <= 90
-        && request.resource.data.lng is number
-        && request.resource.data.lng >= -180
-        && request.resource.data.lng <= 180
-        && request.resource.data.radiusMeter is number
-        && request.resource.data.radiusMeter >= 10
-        && request.resource.data.radiusMeter <= 200
-        && request.resource.data.diperbaruiOleh == request.auth.uid
-        && request.resource.data.diperbaruiPada == request.time;
-
+      // Konfigurasi lab (termasuk koordinat & radius) hanya boleh diubah oleh Aslab (P1-03).
       // Aslab boleh MENGHAPUS lab, tetapi hanya yang sudah berstatus 'arsip' (arsipkan dulu, lalu hapus).
       // Lab aktif tidak bisa dihapus langsung, supaya tidak terhapus tidak sengaja saat masih dipakai sesi.
       // Asisten/praktikan tidak pernah boleh menghapus lab.
@@ -480,68 +436,15 @@ service cloud.firestore {
       );
       allow list: if isAsisten() || isAslab();
 
-      allow create: if isAsisten()
-        && request.resource.data.keys().hasOnly([
-             'namaKelas', 'kode', 'praktikum', 'praktikumId', 'asistenId', 'asistenIds', 'pesertaIds'
-           ])
-        && request.resource.data.keys().hasAll([
-             'namaKelas', 'kode', 'praktikum', 'praktikumId', 'asistenId', 'asistenIds', 'pesertaIds'
-           ])
-        && request.resource.data.kode in ['A', 'B', 'C', 'D', 'E']
-        && request.resource.data.namaKelas == request.resource.data.kode
-        && request.resource.data.praktikum is string
-        && request.resource.data.praktikum.size() >= 1
-        && request.resource.data.praktikum.size() <= 100
-        && request.resource.data.praktikumId is string
-        && request.resource.data.praktikumId.size() <= 60
-        && request.resource.data.praktikumId.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
-        && classId == request.resource.data.praktikumId + '_' + request.resource.data.kode
-        && request.resource.data.asistenId == request.auth.uid
-        && request.resource.data.asistenIds == [request.auth.uid]
-        && request.resource.data.pesertaIds == [];
-
-      // Pengampu mengubah daftar peserta.
-      allow update: if isAsisten()
-        && request.auth.uid in asistenIdsOf(resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pesertaIds'])
-        && request.resource.data.pesertaIds is list;
-
-      // Asisten lain bergabung sebagai partner: hanya jika pengampunya baru satu (maks. 2 asisten).
-      allow update: if isAsisten()
-        && 'asistenIds' in resource.data
-        && resource.data.asistenIds.size() == 1
-        && !(request.auth.uid in resource.data.asistenIds)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['asistenIds'])
-        && request.resource.data.asistenIds == resource.data.asistenIds.concat([request.auth.uid]);
-
-      // Partner keluar: hanya jika masih ada satu asisten lain yang mengampu.
-      allow update: if isAsisten()
-        && 'asistenIds' in resource.data
-        && resource.data.asistenIds.size() == 2
-        && request.auth.uid in resource.data.asistenIds
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['asistenIds'])
-        && request.resource.data.asistenIds == resource.data.asistenIds.removeAll([request.auth.uid]);
-
-      allow delete: if isAsisten() && request.auth.uid in asistenIdsOf(resource.data);
+      // P1-03: Pembuatan kelas, distribusi Asprak, dan pengelolaan peserta kelas sepenuhnya dikelola
+      // oleh Aslab melalui backend Admin SDK (/api/distribusi/*). Asprak hanya membaca kelas & peserta.
+      allow create, update, delete: if false;
 
       // Nama praktikan per kelas: classes/{classId}/peserta/{uid} = { nama, nim, ditambahkanPada }.
-      // Ditulis bersama pesertaIds dalam satu batch; isi harus sama dengan profil praktikan.
+      // Hanya pengampu kelas yang boleh membaca; penulisan hanya melalui backend Admin SDK.
       match /peserta/{uid} {
         allow read: if isAsisten() && request.auth.uid in asistenIdsOf(classOf(classId));
-
-        allow create: if isAsisten()
-          && request.auth.uid in asistenIdsOf(classOf(classId))
-          && request.resource.data.keys().hasOnly(['nama', 'nim', 'ditambahkanPada'])
-          && request.resource.data.keys().hasAll(['nama', 'nim', 'ditambahkanPada'])
-          && profileOf(uid).role == 'praktikan'
-          && request.resource.data.nama == profileOf(uid).nama
-          && request.resource.data.nim == string(profileOf(uid).get('nim', ''))
-          && request.resource.data.ditambahkanPada == request.time
-          && uid in getAfter(/databases/$(database)/documents/classes/$(classId)).data.pesertaIds;
-
-        allow update: if false;
-
-        allow delete: if isAsisten() && request.auth.uid in asistenIdsOf(classOf(classId));
+        allow create, update, delete: if false;
       }
     }
 
@@ -869,8 +772,9 @@ service cloud.firestore {
         )
         && request.resource.data.diperbaruiPada == request.time;
 
-      // Asisten yang login boleh membaca token untuk keperluan kirim notifikasi.
-      allow read: if isAsisten();
+      // Privasi (P1-04): hanya pemilik token yang boleh membaca token miliknya sendiri.
+      // Pengiriman push notification lintas pengguna dijalankan oleh backend Admin SDK (/api/notifications/send).
+      allow read: if hasOperationalRole() && request.auth.uid == uid;
 
       // Token tidak bisa dihapus dari klien.
       allow delete: if false;
@@ -883,8 +787,9 @@ service cloud.firestore {
       // Asisten/Praktikan hanya dapat membaca riwayat notifikasinya sendiri.
       allow read: if hasOperationalRole() && request.auth.uid == uid;
 
-      // Asisten (saat kirim notif sesi/jadwal/izin) atau pemilik Asisten/Praktikan boleh menambah notifikasi.
-      allow create: if (isAsisten() || (hasOperationalRole() && request.auth.uid == uid))
+      // Privasi (P1-04): klien hanya boleh membuat notifikasi pada kotak masuk miliknya sendiri.
+      // Notifikasi dari Asprak/sistem ke pengguna lain ditulis oleh backend Admin SDK.
+      allow create: if hasOperationalRole() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['judul', 'isi', 'data', 'dibaca', 'penting', 'dibuatPada'])
         && request.resource.data.keys().hasAll(['judul', 'isi', 'dibaca', 'dibuatPada'])
         && request.resource.data.judul is string
@@ -924,14 +829,9 @@ service cloud.firestore {
         || isPengampuSesi(resource.data.sessionId)
       );
 
-      // Izinkan create awal terbatas pada status 'unpaid'; update/delete tetap wajib false (hanya backend).
-      allow create: if (isPraktikan() || isAsisten())
-        && request.resource.data.status == 'unpaid'
-        && request.resource.data.paymentOrderId == null
-        && request.resource.data.paidAt == null
-        && invoiceId == (request.resource.data.sessionId + '_' + request.resource.data.userId);
-
-      allow update, delete: if false;
+      // P1-01: Pembuatan & pembaruan tagihan denda 100% dikelola backend Admin SDK (/api/late-fees/evaluate
+      // dan /api/payments/*) agar nominal, kepemilikan, dan bukti presensi terlambat tidak dapat dipalsukan.
+      allow create, update, delete: if false;
     }
 
     // payments (SRS-45 & SRS-46: Transaksi Midtrans & Riwayat Pembayaran)
