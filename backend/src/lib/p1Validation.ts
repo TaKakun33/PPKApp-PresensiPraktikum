@@ -1,12 +1,14 @@
-// Helper validasi murni untuk perbaikan P1-01 (lateFees) dan P1-02 (distribusi legacy).
+// Helper validasi murni untuk keamanan P1/P2 (lateFees, distribusi kelas, cakupan Aslab, bentrok jadwal).
 // Bebas dependensi firebase-admin agar dapat diuji langsung oleh Node test runner.
 
 export const DEFAULT_GRACE_PERIOD_MINUTES = 15;
 export const DEFAULT_LATE_FEE_AMOUNT = 5000;
 export const LATE_FEE_CURRENCY = 'IDR' as const;
 
-const POLA_SLUG_PRAKTIKUM = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const POLA_KELAS_ID = /^([a-z0-9]+(?:-[a-z0-9]+)*)_([A-E])$/;
+export const POLA_SLUG_PRAKTIKUM = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Mendukung format kode kelas fleksibel: A–Z maupun A1–Z9 (mencakup A–E dan roster A1–F2). */
+export const POLA_KODE_KELAS = /^[A-Z][0-9]?$/;
+export const POLA_KELAS_ID = /^([a-z0-9]+(?:-[a-z0-9]+)*)_([A-Z][0-9]?)$/;
 
 export type LateCalculationServer = {
   valid: boolean;
@@ -18,6 +20,12 @@ export type LateCalculationServer = {
   minutesPastGrace: number;
 };
 
+export type BookingSlotRingkas = {
+  kelasId: string;
+  tanggal: string;
+  slot: number;
+};
+
 /** Sama persis dengan slugPraktikum() di aplikasi (src/services/classService.ts). */
 export function slugPraktikum(praktikum: string): string {
   return praktikum
@@ -26,6 +34,19 @@ export function slugPraktikum(praktikum: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 60)
     .replace(/^-+|-+$/g, '');
+}
+
+export function normalisasiKodeKelas(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+}
+
+export function kodeKelasValid(raw: unknown): boolean {
+  return POLA_KODE_KELAS.test(normalisasiKodeKelas(raw));
+}
+
+/** Tanggal hari ini (YYYY-MM-DD) menurut zona waktu WIB (UTC+7). */
+export function hariIniWibServer(nowMs: number = Date.now()): string {
+  return new Date(nowMs + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 /** Normalisasi daftar pengampu kelas dengan fallback field legacy `asistenId`. */
@@ -65,6 +86,63 @@ export function resolvePraktikumIdKelas(
   }
   if (slugDariDocId) {
     return slugDariDocId;
+  }
+  return null;
+}
+
+/**
+ * Normalisasi daftar slug mata kuliah tanggung jawab Aslab (`users.praktikumIds` / `labs.mataKuliahIds`).
+ * Mendukung wildcard eksplisit `'*'` hanya jika ditetapkan secara sengaja oleh admin/koordinator.
+ */
+export function normalisasiCakupanMatkulAslab(rawList: unknown): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const hasil = new Set<string>();
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed === '*') {
+      hasil.add('*');
+      continue;
+    }
+    const slug = POLA_SLUG_PRAKTIKUM.test(trimmed) ? trimmed : slugPraktikum(trimmed);
+    if (slug) hasil.add(slug);
+  }
+  return [...hasil];
+}
+
+/** True jika Aslab memiliki cakupan wewenang untuk mata kuliah `praktikumSlug`. */
+export function aslabBerwenangAtasMatkul(scopeSlugs: string[], praktikumSlug: string): boolean {
+  if (!praktikumSlug || scopeSlugs.length === 0) return false;
+  if (scopeSlugs.includes('*')) return true;
+  return scopeSlugs.includes(praktikumSlug);
+}
+
+/** ID dokumen deterministik untuk menegakkan aturan 1 praktikan = 1 kelas per mata kuliah. */
+export function enrollmentDocId(praktikumId: string, userId: string): string {
+  return `${praktikumId}_${userId}`;
+}
+
+/**
+ * Temukan jadwal bentrok pertama antara booking kelas target dan booking kelas-kelas lain
+ * untuk tanggal >= `hariIni` (WIB). Mengembalikan booking kelas lain yang bentrok atau null.
+ */
+export function cariSlotBentrok(
+  targetBookings: BookingSlotRingkas[],
+  otherBookings: BookingSlotRingkas[],
+  hariIni: string = hariIniWibServer(),
+): BookingSlotRingkas | null {
+  const targetKeys = new Set(
+    targetBookings
+      .filter((b) => b.tanggal >= hariIni)
+      .map((b) => `${b.tanggal}_${b.slot}`),
+  );
+  if (targetKeys.size === 0) return null;
+
+  for (const b of otherBookings) {
+    if (b.tanggal >= hariIni && targetKeys.has(`${b.tanggal}_${b.slot}`)) {
+      return b;
+    }
   }
   return null;
 }
