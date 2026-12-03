@@ -159,6 +159,7 @@ type InfoKelas = {
   namaKelas: string;
   praktikum: string;
   pesertaIds: string[];
+  asistenId: string;
   asistenIds: string[];
 };
 
@@ -176,6 +177,7 @@ async function getInfoKelas(kelasId: string): Promise<InfoKelas | null> {
     namaKelas: d.namaKelas ?? '',
     praktikum: d.praktikum ?? '',
     pesertaIds: Array.isArray(d.pesertaIds) ? d.pesertaIds : [],
+    asistenId: d.asistenId ?? '',
     asistenIds,
   };
 }
@@ -210,7 +212,9 @@ export async function cekBentrokSesi(params: {
   }
 
   const peserta = new Set(pesertaIds);
-  const asisten = new Set(asistenIds);
+  const asistenList =
+    asistenIds.length > 0 ? asistenIds : ((await getInfoKelas(kelasId))?.asistenIds ?? []);
+  const asisten = new Set(asistenList);
   if (peserta.size === 0 && asisten.size === 0) return;
 
   for (const kelasLainId of new Set(lain.map((b) => b.kelasId))) {

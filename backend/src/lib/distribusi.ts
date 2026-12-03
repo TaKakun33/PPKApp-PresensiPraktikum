@@ -25,6 +25,7 @@ import {
 } from './p1Validation';
 
 export { asistenIdsOfClass, resolvePraktikumIdKelas, slugPraktikum };
+export const normalisasiAsistenIdsOf = asistenIdsOfClass;
 
 export const MAKS_BARIS_PER_PERMINTAAN = 50;
 export const MAKS_ASISTEN_KELAS = 2;
@@ -833,6 +834,7 @@ export async function pindahAnggota(
           const asalIds = asistenIdsOfClass(asal.data());
           const tujuanIds = asistenIdsOfClass(tujuan.data());
           if (!asalIds.includes(uid)) return 'Bukan Asprak di kelas asal';
+          if (asalIds.length <= 1) return 'Kelas asal harus memiliki minimal 1 Asprak';
           if (tujuanIds.includes(uid)) return 'Sudah ada di kelas tujuan';
           if (tujuanIds.length >= MAKS_ASISTEN_KELAS) return 'Kuota Asprak kelas tujuan penuh';
           const sisaAsalIds = asalIds.filter((id) => id !== uid);

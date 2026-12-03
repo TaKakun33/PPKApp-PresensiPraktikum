@@ -200,7 +200,7 @@ export default function PindahAnggotaScreen() {
   }
 
   // Pilih & tinjau
-  const bisaKirim = !!dampak && dampak.akanPindah > 0 && !dampak.melebihiKuota && !mengirim;
+  const bisaKirim = !!dampak && dampak.akanPindah > 0 && !dampak.melebihiKuota && !dampak.asalTanpaAsprak && !mengirim;
   return (
     <View style={styles.screen}>
       {header}
