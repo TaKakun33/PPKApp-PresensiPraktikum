@@ -13,7 +13,9 @@ import { useAuth } from '../context/AuthContext';
 import type { ClassDoc, Session } from '../lib/types';
 import LogoutButton from '../navigation/LogoutButton';
 import NotificationButton from '../navigation/NotificationButton';
+import { TINGGI_ISI_HEADER } from '../components/ScreenHeader';
 import ProfileButton from '../navigation/ProfileButton';
+import { namaRingkas } from '../utils/namaRingkas';
 import TemaButton from '../navigation/TemaButton';
 import { labelKelas, pesanFirestore, subscribeClassesForUser } from '../services/classService';
 import { hariIniWib } from '../services/jadwalService';
@@ -314,147 +316,155 @@ export default function AsistenHomeScreen() {
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-      showsVerticalScrollIndicator={false}
-      nestedScrollEnabled
-    >
-      <View style={styles.profileRow}>
-        <ProfileButton size={46} />
-        <View style={styles.profileText}>
-          <Text style={styles.greeting} numberOfLines={1}>
-            {sapaan()}
+    <View style={styles.container}>
+      {/* Header profil tetap diam dengan latar kartu, seragam dengan header tab lain. */}
+      <View style={[styles.headerBand, { paddingTop: insets.top + 10 }]}>
+        <View style={styles.profileRow}>
+          <ProfileButton size={40} />
+          <View style={styles.profileText}>
+            <Text style={styles.greeting} numberOfLines={1}>
+              {sapaan()}
+            </Text>
+            <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+            {namaRingkas(profile.nama)}
           </Text>
-          <Text style={styles.name} numberOfLines={2}>
-            {profile.nama}
-          </Text>
-        </View>
-        <NotificationButton />
-        <TemaButton />
-        <LogoutButton />
-      </View>
-        <View style={styles.hero}>
-        <View style={styles.heroCircleLarge} />
-        <View style={styles.heroCircleSmall} />
-        <Text style={styles.heroDate}>{labelHariIni(hariIni)}</Text>
-        <Text style={styles.heroTitle}>{judulHero}</Text>
-        <Text style={styles.heroSubtitle}>{subjudulHero}</Text>
-        {nearest ? (
-          <Pressable
-            style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
-            onPress={() => router.push(`/session/${nearest.id}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`Lihat detail ${nearest.praktikum}`}
-          >
-            <Text style={styles.heroButtonText}>Lihat detail sesi</Text>
-            <Ionicons name="arrow-forward" size={15} color={colors.onHighlight} />
-          </Pressable>
-        ) : (
-          <Pressable
-            style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
-            onPress={() => router.push('/session-form')}
-            accessibilityRole="button"
-            accessibilityLabel="Tambah sesi baru"
-          >
-            <Ionicons name="add" size={16} color={colors.onHighlight} />
-            <Text style={styles.heroButtonText}>Tambah sesi baru</Text>
-          </Pressable>
-        )}
-      </View>
-
-      <View style={styles.featureRow}>
-        <FeatureAction
-          icon="add"
-          label="Tambah Sesi"
-          primary
-          onPress={() => router.push('/session-form')}
-        />
-        <FeatureAction
-          icon="people-outline"
-          label="Kelas Saya"
-          onPress={() => router.push('/kelas')}
-        />
-      </View>
-
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Sesi yang akan datang</Text>
-        <View style={styles.sectionCountBadge}>
-          <Text style={styles.sectionCountText}>{sesiMendatang.length}</Text>
-        </View>
-      </View>
-
-      {kelompok.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <Ionicons name="calendar-outline" size={26} color={colors.text} />
           </View>
-          <Text style={styles.emptyTitle}>Belum ada jadwal</Text>
-          <Text style={styles.emptyText}>
-            {classes.length === 0
-              ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab untuk penugasan kelas.'
-              : 'Belum ada sesi praktikum. Tekan Tambah Sesi di atas untuk membuat jadwal.'}
-          </Text>
+          {/* Kelompok aksi sama persis dengan ScreenHeader (jarak 10) supaya posisi ikon identik di semua tab. */}
+          <View style={styles.headerAksi}>
+            <NotificationButton />
+            <TemaButton />
+            <LogoutButton />
+          </View>
         </View>
-      ) : (
-        <>
-          {sesiMendatang.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>Tidak ada jadwal mendatang</Text>
-              <Text style={styles.emptyText}>
-                {sesiDibuka
-                  ? 'Sesi yang sedang dibuka ditampilkan pada kartu utama di atas.'
-                  : 'Belum ada sesi untuk hari ini atau yang akan datang.'}
-              </Text>
-            </View>
-          ) : pakaiFixScrollMendatang ? (
-            <ScrollView
-              style={[
-                styles.akanDatangScroll,
-                tinggiAkanDatang !== null && { maxHeight: tinggiAkanDatang },
-              ]}
-              contentContainerStyle={styles.akanDatangScrollContent}
-              nestedScrollEnabled
-              showsVerticalScrollIndicator
+      </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[styles.content, { paddingTop: 16 }]}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+      >
+          <View style={styles.hero}>
+          <View style={styles.heroCircleLarge} />
+          <View style={styles.heroCircleSmall} />
+          <Text style={styles.heroDate}>{labelHariIni(hariIni)}</Text>
+          <Text style={styles.heroTitle}>{judulHero}</Text>
+          <Text style={styles.heroSubtitle}>{subjudulHero}</Text>
+          {nearest ? (
+            <Pressable
+              style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
+              onPress={() => router.push(`/session/${nearest.id}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Lihat detail ${nearest.praktikum}`}
             >
-              {sesiMendatang.map((session, index) =>
-                renderKartu(session, index === BATAS_AKAN_DATANG - 1 ? ukurKartuKetiga : undefined),
-              )}
-            </ScrollView>
+              <Text style={styles.heroButtonText}>Lihat detail sesi</Text>
+              <Ionicons name="arrow-forward" size={15} color={colors.onHighlight} />
+            </Pressable>
           ) : (
-            <View style={styles.scheduleList}>
-              {sesiMendatang.map((session) => renderKartu(session))}
-            </View>
+            <Pressable
+              style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
+              onPress={() => router.push('/session-form')}
+              accessibilityRole="button"
+              accessibilityLabel="Tambah sesi baru"
+            >
+              <Ionicons name="add" size={16} color={colors.onHighlight} />
+              <Text style={styles.heroButtonText}>Tambah sesi baru</Text>
+            </Pressable>
           )}
+        </View>
 
-          {jumlahSelesai > 0 ? (
-            <>
-              <Pressable
-                onPress={() => setTampilSelesai((v) => !v)}
-                style={({ pressed }) => [styles.toggleLinkRow, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: tampilSelesai }}
-                accessibilityLabel={tampilSelesai ? 'Sembunyikan sesi selesai' : 'Tampilkan sesi selesai'}
-              >
-                <Text style={styles.sectionLink}>
-                  {tampilSelesai ? 'Sembunyikan sesi selesai' : `Tampilkan sesi selesai (${jumlahSelesai})`}
+        <View style={styles.featureRow}>
+          <FeatureAction
+            icon="add"
+            label="Tambah Sesi"
+            primary
+            onPress={() => router.push('/session-form')}
+          />
+          <FeatureAction
+            icon="people-outline"
+            label="Kelas Saya"
+            onPress={() => router.push('/kelas')}
+          />
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Sesi yang akan datang</Text>
+          <View style={styles.sectionCountBadge}>
+            <Text style={styles.sectionCountText}>{sesiMendatang.length}</Text>
+          </View>
+        </View>
+
+        {kelompok.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="calendar-outline" size={26} color={colors.text} />
+            </View>
+            <Text style={styles.emptyTitle}>Belum ada jadwal</Text>
+            <Text style={styles.emptyText}>
+              {classes.length === 0
+                ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab untuk penugasan kelas.'
+                : 'Belum ada sesi praktikum. Tekan Tambah Sesi di atas untuk membuat jadwal.'}
+            </Text>
+          </View>
+        ) : (
+          <>
+            {sesiMendatang.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>Tidak ada jadwal mendatang</Text>
+                <Text style={styles.emptyText}>
+                  {sesiDibuka
+                    ? 'Sesi yang sedang dibuka ditampilkan pada kartu utama di atas.'
+                    : 'Belum ada sesi untuk hari ini atau yang akan datang.'}
                 </Text>
-                <Ionicons
-                  name={tampilSelesai ? 'chevron-up' : 'chevron-down'}
-                  size={14}
-                  color={colors.primaryText}
-                />
-              </Pressable>
-              {tampilSelesai ? (
-                <View style={styles.selesaiWrap}>
-                  {kelompokSelesai.map(renderKelompokSelesai)}
-                </View>
-              ) : null}
-            </>
-          ) : null}
-        </>
-      )}
-    </ScrollView>
+              </View>
+            ) : pakaiFixScrollMendatang ? (
+              <ScrollView
+                style={[
+                  styles.akanDatangScroll,
+                  tinggiAkanDatang !== null && { maxHeight: tinggiAkanDatang },
+                ]}
+                contentContainerStyle={styles.akanDatangScrollContent}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator
+              >
+                {sesiMendatang.map((session, index) =>
+                  renderKartu(session, index === BATAS_AKAN_DATANG - 1 ? ukurKartuKetiga : undefined),
+                )}
+              </ScrollView>
+            ) : (
+              <View style={styles.scheduleList}>
+                {sesiMendatang.map((session) => renderKartu(session))}
+              </View>
+            )}
+
+            {jumlahSelesai > 0 ? (
+              <>
+                <Pressable
+                  onPress={() => setTampilSelesai((v) => !v)}
+                  style={({ pressed }) => [styles.toggleLinkRow, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: tampilSelesai }}
+                  accessibilityLabel={tampilSelesai ? 'Sembunyikan sesi selesai' : 'Tampilkan sesi selesai'}
+                >
+                  <Text style={styles.sectionLink}>
+                    {tampilSelesai ? 'Sembunyikan sesi selesai' : `Tampilkan sesi selesai (${jumlahSelesai})`}
+                  </Text>
+                  <Ionicons
+                    name={tampilSelesai ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={colors.primaryText}
+                  />
+                </Pressable>
+                {tampilSelesai ? (
+                  <View style={styles.selesaiWrap}>
+                    {kelompokSelesai.map(renderKelompokSelesai)}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -466,7 +476,16 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   stateWrap: { flex: 1, backgroundColor: colors.bg },
+  headerBand: {
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: colors.card,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  headerAksi: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   profileRow: {
+    minHeight: TINGGI_ISI_HEADER,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

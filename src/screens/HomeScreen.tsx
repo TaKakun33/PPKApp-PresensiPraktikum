@@ -13,7 +13,9 @@ import { colors, font, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import LogoutButton from '../navigation/LogoutButton';
 import NotificationButton from '../navigation/NotificationButton';
+import { TINGGI_ISI_HEADER } from '../components/ScreenHeader';
 import ProfileButton from '../navigation/ProfileButton';
+import { namaRingkas } from '../utils/namaRingkas';
 import TemaButton from '../navigation/TemaButton';
 import { getNamaPengguna, subscribeClassesForUser } from '../services/classService';
 import { subscribeAttendanceHistory, subscribeLeaveHistory } from '../services/historyService';
@@ -269,136 +271,144 @@ export default function HomeScreen() {
     : 'Belum ada jadwal aktif saat ini.';
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-      showsVerticalScrollIndicator={false}
-      nestedScrollEnabled
-    >
-      <View style={styles.profileRow}>
-        <ProfileButton size={46} />
-        <View style={styles.profileText}>
-          <Text style={styles.greeting} numberOfLines={1}>
-            {sapaan()}
+    <View style={styles.container}>
+      {/* Header profil tetap diam dengan latar kartu, seragam dengan header tab lain. */}
+      <View style={[styles.headerBand, { paddingTop: insets.top + 10 }]}>
+        <View style={styles.profileRow}>
+          <ProfileButton size={40} />
+          <View style={styles.profileText}>
+            <Text style={styles.greeting} numberOfLines={1}>
+              {sapaan()}
+            </Text>
+            <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+            {namaRingkas(profile.nama)}
           </Text>
-          <Text style={styles.name} numberOfLines={2}>
-            {profile.nama}
-          </Text>
-        </View>
-        <NotificationButton />
-        <TemaButton />
-        <LogoutButton />
-      </View>
-
-      <View style={styles.hero}>
-        <View style={styles.heroCircleLarge} />
-        <View style={styles.heroCircleSmall} />
-        <Text style={styles.heroDate}>{labelHariIni()}</Text>
-        <Text style={styles.heroTitle}>Siap untuk praktikum hari ini?</Text>
-        <Text style={styles.heroSubtitle}>{subjudulHero}</Text>
-        {nearest ? (
-          <Pressable
-            style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
-            onPress={() => router.push(`/session/${nearest.id}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`Lihat detail ${nearest.praktikum}`}
-          >
-            <Text style={styles.heroButtonText}>Lihat detail jadwal</Text>
-            <Ionicons name="arrow-forward" size={15} color={colors.onHighlight} />
-          </Pressable>
-        ) : null}
-      </View>
-
-      <View style={styles.summaryCard}>
-        <View style={styles.attendanceRing}>
-          <Text style={styles.attendanceValue}>{persentaseHadir}%</Text>
-          <Text style={styles.attendanceLabel}>Hadir</Text>
-        </View>
-        <View style={styles.summaryDivider} />
-        <View style={styles.summaryMetrics}>
-          <View style={styles.metricTopRow}>
-            <View style={[styles.metricRow, styles.metricCellLeft]}>
-              <View style={styles.metricIcon}>
-                <Ionicons name="calendar-outline" size={16} color={colors.text} />
-              </View>
-              <View style={styles.metricText}>
-                <Text style={styles.metricValue}>{upcoming.length}</Text>
-                <Text style={styles.metricLabel}>Jadwal aktif</Text>
-              </View>
-            </View>
-            <View style={[styles.metricRow, styles.metricCellRight]}>
-              <View style={styles.metricIcon}>
-                <Ionicons name="receipt-outline" size={16} color={colors.text} />
-              </View>
-              <View style={styles.metricText}>
-                <Text style={styles.metricValue}>{tagihanAktif.length}</Text>
-                <Text style={styles.metricLabel}>Tagihan denda</Text>
-              </View>
-            </View>
           </View>
-          <View style={styles.metricRow}>
-            <View style={styles.metricIcon}>
-              <Ionicons name="document-text-outline" size={16} color={colors.text} />
-            </View>
-            <View style={styles.metricText}>
-              <Text style={styles.metricValue}>{izinDiproses}</Text>
-              <Text style={styles.metricLabel}>Izin diproses</Text>
-            </View>
+          {/* Kelompok aksi sama persis dengan ScreenHeader (jarak 10) supaya posisi ikon identik di semua tab. */}
+          <View style={styles.headerAksi}>
+            <NotificationButton />
+            <TemaButton />
+            <LogoutButton />
           </View>
         </View>
       </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[styles.content, { paddingTop: 16 }]}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+      >
 
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Jadwal praktikum</Text>
-      </View>
-
-      {kelompok.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <Ionicons name="calendar-outline" size={26} color={colors.text} />
-          </View>
-          <Text style={styles.emptyTitle}>Belum ada jadwal</Text>
-          <Text style={styles.emptyText}>
-            {(profile.kelasIds ?? []).length === 0
-              ? 'Kamu belum terdaftar di kelas mana pun. Hubungi asisten praktikum.'
-              : 'Jadwal praktikum kelasmu akan muncul di sini.'}
-          </Text>
-        </View>
-      ) : (
-        <>
-          {kelompokAktif.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>Tidak ada jadwal aktif</Text>
-              <Text style={styles.emptyText}>Belum ada sesi yang dibuka atau akan datang.</Text>
-            </View>
-          ) : (
-            kelompokAktif.map(renderKelompok)
-          )}
-
-          {jumlahSelesai > 0 ? (
-            <>
-              <Pressable
-                onPress={() => setTampilSelesai((v) => !v)}
-                style={({ pressed }) => [styles.toggleSelesai, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: tampilSelesai }}
-                accessibilityLabel={tampilSelesai ? 'Sembunyikan sesi selesai' : 'Tampilkan sesi selesai'}
-              >
-                <Text style={styles.sectionLink}>
-                  {tampilSelesai ? 'Sembunyikan sesi selesai' : `Tampilkan sesi selesai (${jumlahSelesai})`}
-                </Text>
-                <Ionicons
-                  name={tampilSelesai ? 'chevron-up' : 'chevron-down'}
-                  size={14}
-                  color={colors.primaryText}
-                />
-              </Pressable>
-              {tampilSelesai ? kelompokSelesai.map(renderKelompok) : null}
-            </>
+        <View style={styles.hero}>
+          <View style={styles.heroCircleLarge} />
+          <View style={styles.heroCircleSmall} />
+          <Text style={styles.heroDate}>{labelHariIni()}</Text>
+          <Text style={styles.heroTitle}>Siap untuk praktikum hari ini?</Text>
+          <Text style={styles.heroSubtitle}>{subjudulHero}</Text>
+          {nearest ? (
+            <Pressable
+              style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}
+              onPress={() => router.push(`/session/${nearest.id}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Lihat detail ${nearest.praktikum}`}
+            >
+              <Text style={styles.heroButtonText}>Lihat detail jadwal</Text>
+              <Ionicons name="arrow-forward" size={15} color={colors.onHighlight} />
+            </Pressable>
           ) : null}
-        </>
-      )}
-    </ScrollView>
+        </View>
+
+        <View style={styles.summaryCard}>
+          <View style={styles.attendanceRing}>
+            <Text style={styles.attendanceValue}>{persentaseHadir}%</Text>
+            <Text style={styles.attendanceLabel}>Hadir</Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryMetrics}>
+            <View style={styles.metricTopRow}>
+              <View style={[styles.metricRow, styles.metricCellLeft]}>
+                <View style={styles.metricIcon}>
+                  <Ionicons name="calendar-outline" size={16} color={colors.text} />
+                </View>
+                <View style={styles.metricText}>
+                  <Text style={styles.metricValue}>{upcoming.length}</Text>
+                  <Text style={styles.metricLabel}>Jadwal aktif</Text>
+                </View>
+              </View>
+              <View style={[styles.metricRow, styles.metricCellRight]}>
+                <View style={styles.metricIcon}>
+                  <Ionicons name="receipt-outline" size={16} color={colors.text} />
+                </View>
+                <View style={styles.metricText}>
+                  <Text style={styles.metricValue}>{tagihanAktif.length}</Text>
+                  <Text style={styles.metricLabel}>Tagihan denda</Text>
+                </View>
+              </View>
+            </View>
+            <View style={styles.metricRow}>
+              <View style={styles.metricIcon}>
+                <Ionicons name="document-text-outline" size={16} color={colors.text} />
+              </View>
+              <View style={styles.metricText}>
+                <Text style={styles.metricValue}>{izinDiproses}</Text>
+                <Text style={styles.metricLabel}>Izin diproses</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Jadwal praktikum</Text>
+        </View>
+
+        {kelompok.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="calendar-outline" size={26} color={colors.text} />
+            </View>
+            <Text style={styles.emptyTitle}>Belum ada jadwal</Text>
+            <Text style={styles.emptyText}>
+              {(profile.kelasIds ?? []).length === 0
+                ? 'Kamu belum terdaftar di kelas mana pun. Hubungi asisten praktikum.'
+                : 'Jadwal praktikum kelasmu akan muncul di sini.'}
+            </Text>
+          </View>
+        ) : (
+          <>
+            {kelompokAktif.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>Tidak ada jadwal aktif</Text>
+                <Text style={styles.emptyText}>Belum ada sesi yang dibuka atau akan datang.</Text>
+              </View>
+            ) : (
+              kelompokAktif.map(renderKelompok)
+            )}
+
+            {jumlahSelesai > 0 ? (
+              <>
+                <Pressable
+                  onPress={() => setTampilSelesai((v) => !v)}
+                  style={({ pressed }) => [styles.toggleSelesai, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: tampilSelesai }}
+                  accessibilityLabel={tampilSelesai ? 'Sembunyikan sesi selesai' : 'Tampilkan sesi selesai'}
+                >
+                  <Text style={styles.sectionLink}>
+                    {tampilSelesai ? 'Sembunyikan sesi selesai' : `Tampilkan sesi selesai (${jumlahSelesai})`}
+                  </Text>
+                  <Ionicons
+                    name={tampilSelesai ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={colors.primaryText}
+                  />
+                </Pressable>
+                {tampilSelesai ? kelompokSelesai.map(renderKelompok) : null}
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -406,7 +416,16 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   content: { padding: 20, paddingBottom: 120, gap: 18 },
   stateWrap: { flex: 1, backgroundColor: colors.bg },
+  headerBand: {
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: colors.card,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  headerAksi: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   profileRow: {
+    minHeight: TINGGI_ISI_HEADER,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

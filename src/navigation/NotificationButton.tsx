@@ -18,7 +18,8 @@ export default function NotificationButton() {
         unreadCount > 0 ? `Buka notifikasi (${unreadCount} belum dibaca)` : 'Buka notifikasi'
       }
     >
-      <Ionicons name="notifications-outline" size={18} color={colors.primary} />
+      {/* Warna ikon sama dengan tombol tema & keluar; notifikasi belum dibaca ditandai badge merah. */}
+      <Ionicons name="notifications-outline" size={18} color={colors.text} />
       {unreadCount > 0 ? (
         <View style={styles.badge}>
           <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
