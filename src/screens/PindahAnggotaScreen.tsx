@@ -169,7 +169,7 @@ export default function PindahAnggotaScreen() {
   const header = <Stack.Screen options={{ headerShown: true, title: 'Pindah Anggota' }} />;
   const namaJenis = jenis === 'praktikan' ? 'praktikan' : 'Asprak';
 
-  // ── Hasil ────────────────────────────────────────────────────────────────────
+  // Hasil
   if (hasil && asal && tujuan) {
     const perUid = new Map((anggota ?? []).map((a) => [a.uid, a]));
     const urut = [
@@ -207,7 +207,7 @@ export default function PindahAnggotaScreen() {
     );
   }
 
-  // ── Pilih & tinjau ───────────────────────────────────────────────────────────
+  // Pilih & tinjau
   const bisaKirim = !!dampak && dampak.akanPindah > 0 && !dampak.melebihiKuota && !mengirim;
   return (
     <View style={styles.screen}>

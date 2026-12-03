@@ -196,7 +196,7 @@ export default function DistribusiAsprakScreen() {
 
   const header = <Stack.Screen options={{ headerShown: true, title: 'Distribusi Asprak' }} />;
 
-  // ── Langkah 1: mata kuliah + sumber data ─────────────────────────────────────
+  // Langkah 1: mata kuliah + sumber data
   if (!baris) {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
@@ -246,7 +246,7 @@ export default function DistribusiAsprakScreen() {
     );
   }
 
-  // ── Langkah 3: hasil ─────────────────────────────────────────────────────────
+  // Langkah 3: hasil
   if (hasil) {
     const kelasPerEmail = new Map(baris.map((b) => [b.data.email, b.data.kelas]));
     const urut = [
@@ -281,7 +281,7 @@ export default function DistribusiAsprakScreen() {
     );
   }
 
-  // ── Langkah 2: review per baris ──────────────────────────────────────────────
+  // Langkah 2: review per baris
   return (
     <View style={styles.screen}>
       {header}

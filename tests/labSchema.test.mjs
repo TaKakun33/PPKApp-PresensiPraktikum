@@ -43,7 +43,7 @@ const formValid = (ekstra = {}) => ({
 
 const kosong = { kodeAda: new Set(), namaAda: new Set() };
 
-// ─── Normalisasi & parsing ────────────────────────────────────────────────────
+// Normalisasi & parsing
 test('parseAngka menerima titik/koma desimal tunggal dan menolak teks lain', () => {
   assert.equal(parseAngka('-7,05'), -7.05);
   assert.equal(parseAngka(' 100 '), 100);
@@ -96,7 +96,7 @@ test('labMendukungPraktikum: lab lama / kelas lama tanpa data tidak dibatasi', (
   assert.equal(labMendukungPraktikum(['basdat'], ''), true);
 });
 
-// ─── Validasi satu lab ────────────────────────────────────────────────────────
+// Validasi satu lab
 test('validasiLab (tambah) menghasilkan data bersih', () => {
   const { errors, data } = validasiLab(formValid({ graceMenit: '10' }), 'tambah');
   assert.deepEqual(errors, {});
@@ -162,7 +162,7 @@ test('formDariLab -> validasiLab bolak-balik tanpa kehilangan data', () => {
   assert.equal(form.mataKuliah, 'Basis Data; Praktikum PPK');
 });
 
-// ─── Bulk import: parsing lembar ──────────────────────────────────────────────
+// Bulk import: parsing lembar
 const header = KOLOM_TEMPLATE_LAB.map((k) => k.header);
 
 test('parseLembarLab membaca template dan memetakan alias kolom', () => {
@@ -194,7 +194,7 @@ test('parseLembarLab melempar pesan jelas untuk file bermasalah', () => {
   assert.throws(() => parseLembarLab(banyak), /Maksimal 200 baris/);
 });
 
-// ─── Bulk import: penilaian baris ─────────────────────────────────────────────
+// Bulk import: penilaian baris
 const barisDari = (rows) => parseLembarLab([header, ...rows]).baris;
 
 test('periksaBarisImport: baris valid, duplikat kode/nama (dalam file dan database)', () => {
@@ -264,7 +264,7 @@ test('periksaBarisImport: baris tanpa mata kuliah valid, terlalu banyak mata kul
   assert.equal(hasil.get(baris[2].id).valid, true);
 });
 
-// ─── Baris contoh template ────────────────────────────────────────────────────
+// Baris contoh template
 test('baris contoh template yang tidak diubah ditandai tidak valid (SRS-39)', () => {
   assert.equal(BARIS_CONTOH_TEMPLATE.length, 2);
   const baris = barisDari(BARIS_CONTOH_TEMPLATE.map((b) => [...b]));
@@ -311,7 +311,7 @@ test('contoh template sendiri lolos validasiLab (jadi hanya ditolak karena berst
   }
 });
 
-// ─── Melanjutkan unggahan yang terputus ──────────────────────────────────────
+// Melanjutkan unggahan yang terputus
 
 const barisLanjutan = (kode, ekstra = {}) => ({
   id: `baris-${kode}`,

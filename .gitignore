@@ -35,14 +35,14 @@ ui-debug.log*
 .DS_Store
 .idea/
 
-# ── Env lokal (semua varian: .env, .env.local, .env.production, dst.) ─────────
+# Env lokal (semua varian: .env, .env.local, .env.production, dst.)
 # .env.example SATU-SATUNYA yang boleh di-commit.
 .env
 .env*
 !.env.example
 !backend/.env.example
 
-# ── Kunci, sertifikat & kredensial — JANGAN pernah di-commit ──────────────────
+# Kunci, sertifikat & kredensial — JANGAN pernah di-commit
 # Android signing
 *.jks
 *.keystore
@@ -64,7 +64,7 @@ credentials.json
 secrets/
 *.secret
 
-# ── OPSIONAL: config Firebase klien ───────────────────────────────────────────
+# OPSIONAL: config Firebase klien
 # google-services.json / GoogleService-Info.plist BUKAN rahasia kuat (hanya
 # identitas project), jadi aman di repo PRIVAT. Untuk repo PUBLIK, aktifkan
 # baris di bawah, lalu kirim file ke EAS lewat file environment variable
@@ -74,7 +74,7 @@ secrets/
 # google-services.json
 # GoogleService-Info.plist
 
-# ── Hasil build ───────────────────────────────────────────────────────────────
+# Hasil build
 *.apk
 *.aab
 *.ipa

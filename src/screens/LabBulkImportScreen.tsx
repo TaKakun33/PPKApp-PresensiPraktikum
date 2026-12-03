@@ -276,7 +276,7 @@ export default function LabBulkImportScreen() {
     </View>
   ) : null;
 
-  // ── Tahap awal: template + unggah ──────────────────────────────────────────
+  // Tahap awal: template + unggah
   if (!baris || !ringkas) {
     return (
       <KeyboardAvoidingView style={styles.container} behavior="padding">
@@ -317,7 +317,7 @@ export default function LabBulkImportScreen() {
     );
   }
 
-  // ── Tahap review ───────────────────────────────────────────────────────────
+  // Tahap review
   const semuaSelesai = ringkas.sukses > 0 && ringkas.sukses === ringkas.total - ringkas.ditolak;
 
   return (
@@ -498,7 +498,7 @@ export default function LabBulkImportScreen() {
   );
 }
 
-// ─── Bagian kecil ─────────────────────────────────────────────────────────────
+// Bagian kecil
 
 function Langkah({ nomor, judul, isi }: { nomor: number; judul: string; isi: string }) {
   return (

@@ -30,7 +30,7 @@ export type BarisImport = {
   masalah: string[]; // kosong = valid
 };
 
-// ── Baca .xlsx ────────────────────────────────────────────────────────────────
+// Baca .xlsx
 
 export class ExcelError extends Error {}
 
@@ -169,7 +169,7 @@ export function barisDariSheet(sheet: string[][]): BarisImport[] {
   }));
 }
 
-// ── Validasi ──────────────────────────────────────────────────────────────────
+// Validasi
 
 export const POLA_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const POLA_NIM = /^[0-9]{5,20}$/;
@@ -228,7 +228,7 @@ export function ringkasReview(baris: BarisImport[]): RingkasanReview {
   return { total: baris.length, valid, invalid, ditolak };
 }
 
-// ── Template .xlsx ────────────────────────────────────────────────────────────
+// Template .xlsx
 
 function escXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

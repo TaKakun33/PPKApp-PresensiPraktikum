@@ -41,7 +41,7 @@ function modulHilang(e: unknown): boolean {
   return e instanceof Error && /Cannot find native module|ExpoDocumentPicker|ExpoSharing/.test(e.message);
 }
 
-// ─── Template ─────────────────────────────────────────────────────────────────
+// Template
 
 /** Isi workbook template: lembar data (judul kolom + 2 contoh fiktif) dan lembar petunjuk. */
 export function buatWorkbookTemplateLab(): XLSX.WorkBook {
@@ -148,7 +148,7 @@ export async function bagikanTemplateLab(): Promise<HasilUnduhTemplate> {
   }
 }
 
-// ─── Unggah ───────────────────────────────────────────────────────────────────
+// Unggah
 
 export type FileLabTerbaca = HasilParseLembar & { namaFile: string };
 

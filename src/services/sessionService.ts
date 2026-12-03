@@ -58,7 +58,7 @@ import { isTimeoutError, withTimeout } from "./serviceUtils";
 /** Durasi setiap sesi praktikum: tepat 2 jam (satu slot). */
 export const DURASI_SESI_MENIT = 120;
 
-// ─── helper ───────────────────────────────────────────────────────────────────
+// helper
 function mapDoc<T>(snap: QueryDocumentSnapshot | DocumentSnapshot): T {
   return { id: snap.id, ...(snap.data() ?? {}) } as T;
 }
@@ -108,7 +108,7 @@ async function getOwnedSession(sessionId: string, asistenId: string) {
   return { ref, sesi };
 }
 
-// ─── SESI ─────────────────────────────────────────────────────────────────────
+// SESI
 
 /**
  * Real-time listener sesi milik user.
@@ -352,7 +352,7 @@ export async function tutupSesiLupaDitutup(sesi: Session[]): Promise<void> {
   );
 }
 
-// ─── PRESENSI ─────────────────────────────────────────────────────────────────
+// PRESENSI
 
 /** Real-time listener semua presensi satu sesi (untuk rekap asisten). */
 export function subscribeAttendances(
@@ -399,7 +399,7 @@ export function subscribeMyAttendances(
 
 // Catatan: penulisan presensi HANYA lewat attendanceService.checkIn (satu format dokumen).
 
-// ─── IZIN ─────────────────────────────────────────────────────────────────────
+// IZIN
 
 /** Real-time listener pengajuan izin milik satu praktikan. */
 export function subscribeMyLeaveRequests(
@@ -464,7 +464,7 @@ export async function updateLeaveStatus(
   });
 }
 
-// ─── KELOLA JADWAL (Hadrian, SRS-16; disesuaikan evaluasi Sprint 2) ──────────
+// KELOLA JADWAL (Hadrian, SRS-16; disesuaikan evaluasi Sprint 2)
 // Format simpan: tanggal "2026-11-20", waktuMulai/waktuSelesai "10:10" (jam WIB, dari slot).
 // Sesi wajib memakai lab (koleksi labs) dan slot tetap 2 jam. Setiap sesi memegang satu dokumen
 // labBookings/{lab}_{tanggal}_{slot} yang ditulis dalam batch yang sama: lab tidak bisa dibooking

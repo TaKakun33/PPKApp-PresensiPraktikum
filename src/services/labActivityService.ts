@@ -34,7 +34,7 @@ export type MetaData = {
   dariCache: boolean;
 };
 
-// ─── Lab ──────────────────────────────────────────────────────────────────────
+// Lab
 
 /** Urutan lab: kode lebih pendek dulu, lalu abjad (B, C, D, lalu AP). Sama dengan jadwalService. */
 function urutLab(a: LabPeta, b: LabPeta): number {
@@ -80,7 +80,7 @@ export function subscribeLabPeta(
   );
 }
 
-// ─── Sesi (aktivitas lab) ─────────────────────────────────────────────────────
+// Sesi (aktivitas lab)
 
 function mapSesi(d: QueryDocumentSnapshot): Session | null {
   const data = (d.data() ?? {}) as Partial<Session>;

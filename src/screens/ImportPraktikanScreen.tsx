@@ -187,7 +187,7 @@ export default function ImportPraktikanScreen() {
 
   const header = <Stack.Screen options={{ headerShown: true, title: 'Import Praktikan' }} />;
 
-  // ── Langkah 1: pilih mata kuliah + file ──────────────────────────────────────
+  // Langkah 1: pilih mata kuliah + file
   if (!baris) {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
@@ -236,7 +236,7 @@ export default function ImportPraktikanScreen() {
     );
   }
 
-  // ── Langkah 3: hasil ─────────────────────────────────────────────────────────
+  // Langkah 3: hasil
   if (hasil) {
     // Baris gagal di atas supaya langsung terlihat.
     const urut = [
@@ -287,7 +287,7 @@ export default function ImportPraktikanScreen() {
     );
   }
 
-  // ── Langkah 2: review per baris ──────────────────────────────────────────────
+  // Langkah 2: review per baris
   const adaInvalid = (ringkasan?.invalid ?? 0) > 0;
   return (
     <View style={styles.screen}>
