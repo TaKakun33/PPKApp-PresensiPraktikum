@@ -764,50 +764,66 @@ test('Asisten tetap dapat membaca labs, sessions, dan kelasnya', async () => {
   assert.equal((await assertSucceeds(getDoc(doc(db, 'classes', KELAS_ID)))).exists(), true);
 });
 
-test('Asisten dapat mengelola daftar peserta kelas yang diampu', async () => {
+test('Asisten tidak dapat mengubah kelas, peserta, atau membuat/menghapus kelas secara langsung (P1-03)', async () => {
   const db = dbFor(ASISTEN_UID);
-  const ref = doc(db, 'classes', KELAS_ID);
-  await assertSucceeds(updateDoc(ref, { pesertaIds: [PRAKTIKAN_UID, PRAKTIKAN_LAIN_UID] }));
-  assert.deepEqual((await getDoc(ref)).data().pesertaIds, [PRAKTIKAN_UID, PRAKTIKAN_LAIN_UID]);
-});
-
-test('Asisten tidak dapat mengelola kelas yang tidak diampu', async () => {
-  await assertFails(updateDoc(doc(dbFor(ASISTEN_UID), 'classes', KELAS_LAIN_ID), {
-    pesertaIds: [PRAKTIKAN_LAIN_UID],
+  await assertFails(updateDoc(doc(db, 'classes', KELAS_ID), { pesertaIds: [PRAKTIKAN_UID, PRAKTIKAN_LAIN_UID] }));
+  await assertFails(updateDoc(doc(db, 'classes', KELAS_LAIN_ID), { pesertaIds: [PRAKTIKAN_LAIN_UID] }));
+  await assertFails(setDoc(doc(db, 'classes', 'matkul-baru_A'), {
+    namaKelas: 'A',
+    kode: 'A',
+    praktikum: 'Matkul Baru',
+    praktikumId: 'matkul-baru',
+    asistenId: ASISTEN_UID,
+    asistenIds: [ASISTEN_UID],
+    pesertaIds: [],
   }));
+  await assertFails(updateDoc(doc(db, 'users', PRAKTIKAN_UID), { kelasIds: [KELAS_ID] }));
+  assert.equal((await assertSucceeds(getDoc(doc(db, 'classes', KELAS_ID, 'peserta', PRAKTIKAN_UID)))).exists(), true);
 });
 
-test('Asisten dapat memperbarui koordinat lab dengan field yang diizinkan', async () => {
+test('Asisten tidak dapat memperbarui koordinat atau konfigurasi lab (P1-03)', async () => {
   const db = dbFor(ASISTEN_UID);
-  await assertSucceeds(updateDoc(doc(db, 'labs', LAB_ID), {
+  await assertFails(updateDoc(doc(db, 'labs', LAB_ID), {
     lat: -7.04,
     lng: 110.44,
     radiusMeter: 100,
     diperbaruiOleh: ASISTEN_UID,
     diperbaruiPada: serverTimestamp(),
   }));
-  assert.equal((await getDoc(doc(db, 'labs', LAB_ID))).data().lat, -7.04);
 });
 
-test('Asisten dapat menulis token sendiri tetapi tidak token pengguna lain', async () => {
+test('Asisten dapat menulis token sendiri tetapi tidak membaca atau menulis token pengguna lain (P1-04)', async () => {
   const db = dbFor(ASISTEN_UID);
   await assertSucceeds(setDoc(doc(db, 'pushTokens', ASISTEN_UID), {
     token: 'asisten-token-updated',
     platform: 'android',
+    namaDevice: 'Pixel Test',
+    email: `${ASISTEN_UID}@example.com`,
     diperbaruiPada: serverTimestamp(),
   }));
+  assert.equal((await assertSucceeds(getDoc(doc(db, 'pushTokens', ASISTEN_UID)))).exists(), true);
   await assertFails(setDoc(doc(db, 'pushTokens', PRAKTIKAN_UID), {
     token: 'attempted-other-token',
     platform: 'android',
+    namaDevice: 'Pixel Test',
+    email: `${PRAKTIKAN_UID}@example.com`,
     diperbaruiPada: serverTimestamp(),
   }));
-  assert.equal((await getDoc(doc(db, 'pushTokens', PRAKTIKAN_UID))).exists(), true);
+  await assertFails(getDoc(doc(db, 'pushTokens', PRAKTIKAN_UID)));
 });
 
-test('Asisten dapat mengirim notifikasi kepada pengguna lain', async () => {
+test('Asisten tidak dapat membaca profil praktikan/Aslab atau melakukan list users (P1-04)', async () => {
+  const db = dbFor(ASISTEN_UID);
+  assert.equal((await assertSucceeds(getDoc(doc(db, 'users', ASISTEN_UID)))).exists(), true);
+  await assertFails(getDoc(doc(db, 'users', PRAKTIKAN_UID)));
+  await assertFails(getDoc(doc(db, 'users', ASLAB_UID)));
+  await assertFails(getDocs(collection(db, 'users')));
+});
+
+test('Asisten tidak dapat menulis notifikasi langsung ke kotak masuk pengguna lain (P1-04)', async () => {
   const asistenDb = dbFor(ASISTEN_UID);
   const notificationRef = doc(asistenDb, 'users', PRAKTIKAN_UID, 'notifications', 'from-asisten');
-  await assertSucceeds(setDoc(notificationRef, {
+  await assertFails(setDoc(notificationRef, {
     judul: 'Pengumuman sesi',
     isi: 'Sesi praktikum diperbarui.',
     data: { layar: 'jadwal' },
@@ -815,10 +831,24 @@ test('Asisten dapat mengirim notifikasi kepada pengguna lain', async () => {
     penting: true,
     dibuatPada: serverTimestamp(),
   }));
-  const praktikanSnapshot = await assertSucceeds(getDoc(
-    doc(dbFor(PRAKTIKAN_UID), 'users', PRAKTIKAN_UID, 'notifications', 'from-asisten'),
-  ));
-  assert.equal(praktikanSnapshot.exists(), true);
+});
+
+test('Praktikan dan Asisten tidak dapat membuat dokumen lateFees palsu dari klien (P1-01)', async () => {
+  const fakePayload = {
+    sessionId: SESI_ID,
+    userId: PRAKTIKAN_UID,
+    status: 'unpaid',
+    amount: 1,
+    paymentOrderId: null,
+    paidAt: null,
+  };
+  await assertFails(setDoc(doc(dbFor(PRAKTIKAN_UID), 'lateFees', `${SESI_ID}_${PRAKTIKAN_UID}`), fakePayload));
+  await assertFails(setDoc(doc(dbFor(PRAKTIKAN_UID), 'lateFees', `${SESI_ID}_${PRAKTIKAN_LAIN_UID}`), {
+    ...fakePayload,
+    userId: PRAKTIKAN_LAIN_UID,
+    amount: 0,
+  }));
+  await assertFails(setDoc(doc(dbFor(ASISTEN_UID), 'lateFees', `${SESI_ID}_${PRAKTIKAN_UID}`), fakePayload));
 });
 
 test('Praktikan dapat membaca profil sendiri, kelas terdaftar, dan sessions', async () => {
@@ -886,6 +916,8 @@ test('Praktikan dapat menulis token sendiri tetapi tidak mengelola kelas', async
   await assertSucceeds(setDoc(doc(db, 'pushTokens', PRAKTIKAN_UID), {
     token: 'praktikan-token-updated',
     platform: 'android',
+    namaDevice: 'Pixel Praktikan',
+    email: `${PRAKTIKAN_UID}@example.com`,
     diperbaruiPada: serverTimestamp(),
   }));
   await assertFails(updateDoc(doc(db, 'classes', KELAS_ID), { pesertaIds: [PRAKTIKAN_UID] }));

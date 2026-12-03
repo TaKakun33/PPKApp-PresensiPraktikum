@@ -8,6 +8,13 @@
 import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
 
 import { getAdminAuth, getAdminDb, HttpError, verifyRequestUser } from './firebaseAdmin';
+import {
+  asistenIdsFromClassData as asistenIdsOfClass,
+  resolvePraktikumIdKelas,
+  slugPraktikum,
+} from './p1Validation';
+
+export { asistenIdsOfClass, resolvePraktikumIdKelas, slugPraktikum };
 
 export const MAKS_BARIS_PER_PERMINTAAN = 50;
 export const MAKS_ASISTEN_KELAS = 2;
@@ -28,16 +35,6 @@ export async function verifikasiAslab(req: Request): Promise<string> {
   // Cakupan "sesuai mata kuliah tanggung jawabnya" (story Sprint 4) belum punya model data;
   // keputusan tim sementara: Aslab berwenang atas semua mata kuliah.
   return uid;
-}
-
-/** Sama persis dengan slugPraktikum() di aplikasi (src/services/classService.ts). */
-export function slugPraktikum(praktikum: string): string {
-  return praktikum
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .slice(0, 60)
-    .replace(/^-+|-+$/g, '');
 }
 
 const teks = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
@@ -203,11 +200,11 @@ export async function distribusiAsprak(body: Record<string, unknown>): Promise<H
       const alasan = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists) return `Kelas ${d.kelas} belum dibuat`;
-        const ids: string[] = Array.isArray(snap.get('asistenIds')) ? snap.get('asistenIds') : [];
+        const ids = asistenIdsOfClass(snap.data());
         if (ids.includes(asprak.id)) return `Sudah menjadi Asprak Kelas ${d.kelas}`;
         if (ids.length >= MAKS_ASISTEN_KELAS) return `Kelas ${d.kelas} sudah punya ${MAKS_ASISTEN_KELAS} Asprak`;
         tx.update(ref, {
-          asistenIds: FieldValue.arrayUnion(asprak.id),
+          asistenIds: [...ids, asprak.id],
           // Kelas tanpa pembuat: Asprak pertama dicatat sebagai asistenId (dipakai fitur lama).
           ...(snap.get('asistenId') ? {} : { asistenId: asprak.id }),
         });
@@ -248,16 +245,31 @@ export async function pindahAnggota(body: Record<string, unknown>): Promise<Hasi
       const alasan = await db.runTransaction(async (tx) => {
         const [asal, tujuan] = await Promise.all([tx.get(asalRef), tx.get(tujuanRef)]);
         if (!asal.exists || !tujuan.exists) return 'Kelas asal atau tujuan tidak ditemukan';
-        if (asal.get('praktikumId') !== tujuan.get('praktikumId')) return 'Kelas asal dan tujuan beda mata kuliah';
+        const asalPraktikumId = resolvePraktikumIdKelas(dariId, asal.data());
+        const tujuanPraktikumId = resolvePraktikumIdKelas(keId, tujuan.data());
+        if (!asalPraktikumId || !tujuanPraktikumId) {
+          return 'Identitas mata kuliah kelas asal/tujuan tidak valid; migrasikan dokumen kelas terlebih dahulu';
+        }
+        if (asalPraktikumId !== tujuanPraktikumId) return 'Kelas asal dan tujuan beda mata kuliah';
 
         if (jenis === 'asprak') {
-          const asalIds: string[] = asal.get('asistenIds') ?? [];
-          const tujuanIds: string[] = tujuan.get('asistenIds') ?? [];
+          const asalIds = asistenIdsOfClass(asal.data());
+          const tujuanIds = asistenIdsOfClass(tujuan.data());
           if (!asalIds.includes(uid)) return 'Bukan Asprak di kelas asal';
           if (tujuanIds.includes(uid)) return 'Sudah ada di kelas tujuan';
           if (tujuanIds.length >= MAKS_ASISTEN_KELAS) return 'Kuota Asprak kelas tujuan penuh';
-          tx.update(asalRef, { asistenIds: FieldValue.arrayRemove(uid) });
-          tx.update(tujuanRef, { asistenIds: FieldValue.arrayUnion(uid) });
+          const sisaAsalIds = asalIds.filter((id) => id !== uid);
+          const baruTujuanIds = [...tujuanIds, uid];
+          const asalUpdate: Record<string, unknown> = { asistenIds: sisaAsalIds };
+          if (asal.get('asistenId') === uid) {
+            asalUpdate.asistenId = sisaAsalIds[0] ?? '';
+          }
+          const tujuanUpdate: Record<string, unknown> = { asistenIds: baruTujuanIds };
+          if (!tujuan.get('asistenId')) {
+            tujuanUpdate.asistenId = baruTujuanIds[0] ?? uid;
+          }
+          tx.update(asalRef, asalUpdate);
+          tx.update(tujuanRef, tujuanUpdate);
           return null;
         }
 
@@ -296,7 +308,8 @@ export async function anggotaKelas(kelasId: string, jenis: 'praktikan' | 'asprak
   const db = getAdminDb();
   const kelas = await db.collection('classes').doc(kelasId).get();
   if (!kelas.exists) throw new HttpError(404, 'distribusi/kelas-not-found', 'Kelas tidak ditemukan.');
-  const ids: string[] = (jenis === 'praktikan' ? kelas.get('pesertaIds') : kelas.get('asistenIds')) ?? [];
+  const ids: string[] =
+    jenis === 'praktikan' ? (kelas.get('pesertaIds') ?? []) : asistenIdsOfClass(kelas.data());
   if (ids.length === 0) return [];
   const snaps = await db.getAll(...ids.map((id) => db.collection('users').doc(id)));
   return snaps

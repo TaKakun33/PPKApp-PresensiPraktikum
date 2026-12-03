@@ -172,20 +172,12 @@ export default function ScheduleScreen() {
                   fullWidth
                   onPress={() => router.push('/session-form')}
                 />
-                <View style={styles.headerSecondaryRow}>
-                  <HeaderButton
-                    icon="people-outline"
-                    label="Kelola Kelas"
-                    grow
-                    onPress={() => router.push('/kelas')}
-                  />
-                  <HeaderButton
-                    icon="location-outline"
-                    label="Kelola Lokasi Lab"
-                    grow
-                    onPress={() => router.push('/lab-lokasi')}
-                  />
-                </View>
+                <HeaderButton
+                  icon="people-outline"
+                  label="Kelas Saya"
+                  fullWidth
+                  onPress={() => router.push('/kelas')}
+                />
               </View>
             ) : null}
           </View>

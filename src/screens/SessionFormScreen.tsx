@@ -247,9 +247,13 @@ export default function SessionFormScreen() {
   if (classes.length === 0) {
     return wrap(
       <View style={styles.flex}>
-        <EmptyState icon="people-outline" title="Belum ada kelas" message="Buat atau gabung kelas terlebih dahulu sebelum menambah sesi." />
+        <EmptyState
+          icon="people-outline"
+          title="Belum ada kelas"
+          message="Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab untuk penugasan kelas."
+        />
         <PrimaryButton
-          label="Kelola Kelas"
+          label="Lihat Daftar Kelas"
           onPress={() => router.push('/kelas')}
           style={styles.centerButton}
         />

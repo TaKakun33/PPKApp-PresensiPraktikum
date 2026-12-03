@@ -5,7 +5,7 @@ import { type LayoutChangeEvent, Modal, Pressable, ScrollView, StyleSheet, Text,
 
 import { STATUS_SESI } from '../lib/constants';
 import type { Attendance, ClassDoc, LeaveRequest, Profile, Session } from '../lib/types';
-import { subscribeClass, subscribePeserta } from '../services/classService';
+import { subscribeClass, subscribePesertaKelas } from '../services/classService';
 import { subscribeLateFeesForSession, type LateFeeInvoice } from '../services/lateFeeService';
 import {
   labelTanggal,
@@ -215,15 +215,15 @@ export default function RecapScreen() {
   const pesertaKey = `${selectedKelasId ?? ''}:${pesertaIds.join(',')}`;
 
   useEffect(() => {
-    if (pesertaIds.length === 0) return;
-    return subscribePeserta(
-      pesertaIds,
+    if (!selectedKelasId || pesertaIds.length === 0) return;
+    return subscribePesertaKelas(
+      selectedKelasId,
       (items) => setPesertaState({ key: pesertaKey, items }),
       () => setPesertaState({ key: pesertaKey, items: [] })
     );
     // pesertaKey sudah mewakili isi pesertaIds.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pesertaKey]);
+  }, [selectedKelasId, pesertaKey]);
 
   // Izin milik kelas-kelas asisten ini; yang dipakai hanya yang DITERIMA untuk sesi terpilih.
   useEffect(() => {

@@ -2,16 +2,15 @@
 // Registrasi token push notifikasi ke Firestore dan pengiriman push notification.
 // Pola error handling mengikuti serviceUtils.ts (createAppError & withTimeout).
 
+import { getIdToken } from '@react-native-firebase/auth';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import {
-  addDoc,
   collection,
   doc,
-  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -19,7 +18,6 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
 } from '@react-native-firebase/firestore';
 import { router } from 'expo-router';
@@ -28,6 +26,9 @@ import { auth, db } from '../lib/firebase';
 import type { Profile, Session } from '../lib/types';
 import { formatTanggal } from '../utils/format';
 import { waktuWib } from './jadwalService';
+import { withTimeout } from './serviceUtils';
+
+const BACKEND_API_BASE = (process.env.EXPO_PUBLIC_PAYMENT_API_URL ?? '').trim().replace(/\/+$/, '');
 
 // KONFIGURASI FOREGROUND
 // Tampilkan notifikasi meski aplikasi sedang aktif di layar (SRS-35).
@@ -254,16 +255,10 @@ export async function daftarkanPushToken(
 // PENGIRIMAN NOTIFIKASI — SRS-35
 
 /**
- * Kirim push notification ke beberapa pengguna (berdasarkan uid).
- * - Ambil token dari koleksi `pushTokens`.
- * - Hanya uid yang punya token yang menerima notifikasi.
- * - Gagal mengirim: dicatat di console, TIDAK melempar error
- *   (agar tidak mengganggu alur utama seperti buka sesi atau keputusan izin).
- *
- * @param userIds - Daftar uid penerima.
- * @param judul   - Judul notifikasi.
- * @param isi     - Isi/body notifikasi.
- * @param data    - Data deep link (layar tujuan + id).
+ * Kirim push notification & kotak masuk ke daftar peserta kelas melalui backend Admin SDK
+ * (`POST /api/notifications/send`), sehingga klien Asprak tidak perlu membaca koleksi `pushTokens`
+ * atau menulis notifikasi ke UID pengguna lain secara langsung.
+ * Gagal mengirim hanya dicatat di console agar tidak mengganggu alur utama.
  */
 export async function kirimNotifikasi(
   userIds: string[],
@@ -273,76 +268,40 @@ export async function kirimNotifikasi(
 ): Promise<void> {
   if (userIds.length === 0) return;
 
-  // Simpan riwayat notifikasi ke kotak masuk Firestore: users/{uid}/notifications.
-  // Gagal simpan riwayat tidak boleh membatalkan pengiriman push notification.
-  const penting = Boolean(data?.penting);
-  await Promise.all(
-    userIds.map((uid) =>
-      addDoc(collection(db, 'users', uid, 'notifications'), {
-        judul,
-        isi,
-        data: data ?? {},
-        dibaca: false,
-        penting,
-        dibuatPada: serverTimestamp(),
-      }).catch((e) => {
-        console.warn('[Notifikasi] Gagal menyimpan riwayat notifikasi ke Firestore:', e);
-      }),
-    ),
-  );
-
-  // Ambil token dari Firestore. Firestore `in` query max 30 item, pecah jika lebih.
-  const tokens: string[] = [];
-  const potongan: string[][] = [];
-  for (let i = 0; i < userIds.length; i += 30) {
-    potongan.push(userIds.slice(i, i + 30));
+  if (!BACKEND_API_BASE) {
+    console.warn('[Notifikasi] EXPO_PUBLIC_PAYMENT_API_URL belum diatur; pengiriman notifikasi dilewati.');
+    return;
   }
 
-  for (const ids of potongan) {
-    try {
-      const snap = await getDocs(
-        query(collection(db, 'pushTokens'), where('__name__', 'in', ids)),
-      );
-      snap.docs.forEach((d) => {
-        const tokenData = d.data() as Partial<PushTokenDoc>;
-        if (tokenData.token) tokens.push(tokenData.token);
-      });
-    } catch (e) {
-      console.error('[Notifikasi] Gagal mengambil token dari Firestore:', e);
-      return; // Batalkan pengiriman jika token tidak bisa diambil.
-    }
-  }
-
-  if (tokens.length === 0) return; // Tidak ada penerima yang terdaftar.
-
-  // Kirim ke Expo Push Notification Service.
-  // Docs: https://docs.expo.dev/push-notifications/sending-notifications/
-  const messages = tokens.map((token) => ({
-    to: token,
-    title: judul,
-    body: isi,
-    data: data ?? {},
-    sound: 'default' as const,
-  }));
+  const user = auth.currentUser;
+  if (!user) return;
 
   try {
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'Accept-Encoding': 'gzip, deflate',
-      },
-      body: JSON.stringify(messages),
-    });
+    const token = await withTimeout(getIdToken(user), 8000);
+    const response = await withTimeout(
+      fetch(`${BACKEND_API_BASE}/api/notifications/send`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          userIds,
+          judul,
+          isi,
+          data: data ?? {},
+        }),
+      }),
+      12000,
+    );
 
     if (!response.ok) {
-      const teks = await response.text();
-      console.error('[Notifikasi] Expo Push API error:', response.status, teks);
+      const teks = await response.text().catch(() => '');
+      console.warn('[Notifikasi] Backend notifikasi error:', response.status, teks);
     }
   } catch (e) {
-    // Jaringan bermasalah: notif tidak terkirim, tapi fitur utama tetap jalan.
-    console.error('[Notifikasi] Gagal mengirim ke Expo Push API:', e);
+    console.warn('[Notifikasi] Gagal mengirim notifikasi lewat backend:', e);
   }
 }
 
