@@ -2,6 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 
 import { jsonResponse, optionsResponse } from '../../../../lib/cors';
 import { getAdminDb, HttpError, verifyRequestUser } from '../../../../lib/firebaseAdmin';
+import { asistenIdsFromClassData } from '../../../../lib/lateFees';
 import { formatRupiahServer, sendServerNotification } from '../../../../lib/notifications';
 
 export const runtime = 'nodejs';
@@ -39,6 +40,8 @@ export async function POST(req: Request) {
 
       const inv = invSnap.data() as {
         userId?: string;
+        kelasId?: string;
+        sessionId?: string;
         praktikum?: string;
         lateMinutes?: number;
         amount?: number;
@@ -51,8 +54,21 @@ export async function POST(req: Request) {
         throw new HttpError(400, 'late-fee/missing-owner', 'Tagihan tidak memiliki userId pemilik.');
       }
 
-      const authorized =
-        callerUid === ownerUid || callerRole === 'asisten' || callerRole === 'aslab';
+      let authorized = callerUid === ownerUid || callerRole === 'aslab';
+      if (!authorized && callerRole === 'asisten') {
+        let kelasId = typeof inv.kelasId === 'string' ? inv.kelasId.trim() : '';
+        if (!kelasId && typeof inv.sessionId === 'string' && inv.sessionId.trim()) {
+          const sesiSnap = await tx.get(db.collection('sessions').doc(inv.sessionId.trim()));
+          kelasId = typeof sesiSnap.get('kelasId') === 'string' ? String(sesiSnap.get('kelasId')).trim() : '';
+        }
+        if (kelasId) {
+          const kelasSnap = await tx.get(db.collection('classes').doc(kelasId));
+          const pengampu = asistenIdsFromClassData(
+            kelasSnap.data() as Record<string, unknown> | undefined,
+          );
+          authorized = pengampu.includes(callerUid);
+        }
+      }
       if (!authorized) {
         throw new HttpError(403, 'late-fee/forbidden', 'Tidak diizinkan mengirim notifikasi tagihan ini.');
       }
