@@ -372,13 +372,8 @@ export default function AsistenHomeScreen() {
         />
         <FeatureAction
           icon="people-outline"
-          label="Kelola Kelas"
+          label="Kelas Saya"
           onPress={() => router.push('/kelas')}
-        />
-        <FeatureAction
-          icon="location-outline"
-          label="Lokasi Lab"
-          onPress={() => router.push('/lab-lokasi')}
         />
       </View>
 
@@ -397,7 +392,7 @@ export default function AsistenHomeScreen() {
           <Text style={styles.emptyTitle}>Belum ada jadwal</Text>
           <Text style={styles.emptyText}>
             {classes.length === 0
-              ? 'Kamu belum mengampu kelas mana pun. Buat kelas terlebih dahulu di menu Kelola Kelas.'
+              ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab untuk penugasan kelas.'
               : 'Belum ada sesi praktikum. Tekan Tambah Sesi di atas untuk membuat jadwal.'}
           </Text>
         </View>
