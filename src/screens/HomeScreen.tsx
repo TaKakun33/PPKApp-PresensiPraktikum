@@ -21,7 +21,6 @@ import { subscribeMyInvoices, type LateFeeInvoiceItem } from '../services/paymen
 import { labelWaktu, subscribeSessions, urutkanSesi } from '../services/sessionService';
 import { formatTanggal } from '../utils/format';
 import { kelompokkanSesi, type KelompokSesi, type KunciKelompok } from '../utils/kelompokSesi';
-import { formatRupiah } from '../utils/paymentFormat';
 
 const BATAS_AKAN_DATANG = 3;
 const BATAS_SELESAI = 2;
@@ -264,7 +263,6 @@ export default function HomeScreen() {
     : 0;
   const izinDiproses = leaves.filter((leave) => leave.status === STATUS_IZIN.MENUNGGU).length;
   const tagihanAktif = invoices.filter((inv) => inv.status !== 'paid' && inv.status !== 'waived');
-  const totalTagihanAktif = tagihanAktif.reduce((acc, inv) => acc + inv.amount, 0);
 
   const subjudulHero = nearest
     ? `${nearest.praktikum} • ${labelWaktu(nearest)}`
@@ -318,18 +316,29 @@ export default function HomeScreen() {
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryMetrics}>
-          <View style={styles.metricRow}>
-            <View style={styles.metricIcon}>
-              <Ionicons name="calendar-outline" size={17} color={colors.text} />
+          <View style={styles.metricTopRow}>
+            <View style={[styles.metricRow, styles.metricCellLeft]}>
+              <View style={styles.metricIcon}>
+                <Ionicons name="calendar-outline" size={16} color={colors.text} />
+              </View>
+              <View style={styles.metricText}>
+                <Text style={styles.metricValue}>{upcoming.length}</Text>
+                <Text style={styles.metricLabel}>Jadwal aktif</Text>
+              </View>
             </View>
-            <View style={styles.metricText}>
-              <Text style={styles.metricValue}>{upcoming.length}</Text>
-              <Text style={styles.metricLabel}>Jadwal aktif</Text>
+            <View style={[styles.metricRow, styles.metricCellRight]}>
+              <View style={styles.metricIcon}>
+                <Ionicons name="receipt-outline" size={16} color={colors.text} />
+              </View>
+              <View style={styles.metricText}>
+                <Text style={styles.metricValue}>{tagihanAktif.length}</Text>
+                <Text style={styles.metricLabel}>Tagihan denda</Text>
+              </View>
             </View>
           </View>
           <View style={styles.metricRow}>
             <View style={styles.metricIcon}>
-              <Ionicons name="document-text-outline" size={17} color={colors.text} />
+              <Ionicons name="document-text-outline" size={16} color={colors.text} />
             </View>
             <View style={styles.metricText}>
               <Text style={styles.metricValue}>{izinDiproses}</Text>
@@ -338,45 +347,6 @@ export default function HomeScreen() {
           </View>
         </View>
       </View>
-
-      <Pressable
-        style={({ pressed }) => [
-          styles.paymentBanner,
-          tagihanAktif.length > 0 && styles.paymentBannerUnpaid,
-          pressed && styles.pressed,
-        ]}
-        onPress={() => router.push('/pembayaran' as never)}
-        accessibilityRole="button"
-        accessibilityLabel="Buka halaman tagihan dan pembayaran denda"
-      >
-        <View
-          style={[
-            styles.paymentIconWrap,
-            tagihanAktif.length > 0 && styles.paymentIconWrapUnpaid,
-          ]}
-        >
-          <Ionicons
-            name={tagihanAktif.length > 0 ? 'receipt-outline' : 'wallet-outline'}
-            size={20}
-            color={tagihanAktif.length > 0 ? colors.danger : colors.secondaryText}
-          />
-        </View>
-        <View style={styles.paymentBody}>
-          <Text style={styles.paymentTitle} numberOfLines={1}>
-            {tagihanAktif.length > 0
-              ? `${tagihanAktif.length} Tagihan Denda • ${formatRupiah(totalTagihanAktif)}`
-              : 'Tagihan & Pembayaran Denda'}
-          </Text>
-          <Text style={styles.paymentSubtitle} numberOfLines={1}>
-            {tagihanAktif.length > 0
-              ? 'Ketuk untuk menyelesaikan pembayaran via Midtrans'
-              : 'Tidak ada tunggakan aktif • Cek tagihan & riwayat transaksi'}
-          </Text>
-        </View>
-        <View style={styles.chevron}>
-          <Ionicons name="chevron-forward" size={16} color={colors.text} />
-        </View>
-      </Pressable>
 
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Jadwal praktikum</Text>
@@ -514,67 +484,52 @@ const styles = StyleSheet.create({
   summaryCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
-    backgroundColor: colors.card,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 16,
-  },
-  attendanceRing: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 7,
-    borderColor: colors.tint,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.card,
-  },
-  attendanceValue: { fontSize: 19, fontFamily: font.extraBold, color: colors.secondaryText },
-  attendanceLabel: { fontSize: 10, fontFamily: font.medium, color: colors.textSecondary },
-  summaryDivider: { width: 1, height: 68, backgroundColor: colors.border },
-  summaryMetrics: { flex: 1, gap: 12 },
-  metricRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  metricIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.tint,
-  },
-  metricText: { gap: 1 },
-  metricValue: { fontSize: 16, fontFamily: font.extraBold, color: colors.text },
-  metricLabel: { fontSize: 11, fontFamily: font.medium, color: colors.textSecondary },
-  paymentBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 12,
     backgroundColor: colors.card,
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 15,
+    padding: 14,
   },
-  paymentBannerUnpaid: {
-    borderColor: colors.danger,
-    backgroundColor: colors.dangerTint,
+  attendanceRing: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    borderWidth: 6,
+    borderColor: colors.tint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
   },
-  paymentIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
+  attendanceValue: { fontSize: 18, fontFamily: font.extraBold, color: colors.secondaryText },
+  attendanceLabel: { fontSize: 10, fontFamily: font.medium, color: colors.textSecondary },
+  summaryDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+    marginVertical: 4,
+    backgroundColor: colors.border,
+  },
+  summaryMetrics: { flex: 1, gap: 12 },
+  metricTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  metricCellLeft: { flexShrink: 1, minWidth: 0 },
+  metricCellRight: { flex: 1, minWidth: 0 },
+  metricRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  metricIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.tint,
   },
-  paymentIconWrapUnpaid: {
-    backgroundColor: colors.card,
+  metricText: { flexShrink: 1, minWidth: 0, gap: 1 },
+  metricValue: { fontSize: 15, fontFamily: font.extraBold, color: colors.text },
+  metricLabel: {
+    fontSize: 10.5,
+    lineHeight: 13.5,
+    fontFamily: font.medium,
+    color: colors.textSecondary,
   },
-  paymentBody: { flex: 1, gap: 2 },
-  paymentTitle: { fontSize: 13.5, fontFamily: font.bold, color: colors.text },
-  paymentSubtitle: { fontSize: 11.5, fontFamily: font.medium, color: colors.textSecondary },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
