@@ -33,7 +33,8 @@ import {
   gaya,
 } from '../components/distribusi/DistribusiUI';
 import { colors, layout } from '../constants/theme';
-import { getDaftarPraktikum } from '../services/classService';
+import { useAuth } from '../context/AuthContext';
+import { getDaftarPraktikum, slugPraktikum } from '../services/classService';
 import {
   bagikanTemplate,
   importPraktikan,
@@ -63,6 +64,7 @@ function statusBaris(b: BarisImport): 'valid' | 'invalid' | 'tolak' {
 }
 
 export default function ImportPraktikanScreen() {
+  const { profile } = useAuth();
   const insets = useSafeAreaInsets();
   const [daftarPraktikum, setDaftarPraktikum] = useState<string[] | null>(null);
   const [praktikum, setPraktikum] = useState<string | null>(null);
@@ -78,10 +80,17 @@ export default function ImportPraktikanScreen() {
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
   useEffect(() => {
+    const scope = profile?.praktikumIds ?? [];
     getDaftarPraktikum()
-      .then(setDaftarPraktikum)
+      .then((list) => {
+        if (scope.length > 0 && !scope.includes('*')) {
+          setDaftarPraktikum(list.filter((nama) => scope.includes(slugPraktikum(nama))));
+        } else {
+          setDaftarPraktikum(list);
+        }
+      })
       .catch(() => setDaftarPraktikum([]));
-  }, []);
+  }, [profile?.praktikumIds]);
 
   const ringkasan = useMemo(() => (baris ? ringkasReview(baris) : null), [baris]);
   const barisTampil = useMemo(
@@ -464,7 +473,13 @@ function ModalUbah({
               keyboardType="email-address"
             />
             <View>
-              <Isian label="Password awal" value={d.password} onChange={(v) => ubah('password', v)} secure={!lihatPassword} />
+              <Isian
+                label="Password awal (opsional jika akun sudah ada)"
+                value={d.password}
+                onChange={(v) => ubah('password', v)}
+                secure={!lihatPassword}
+                placeholder="Kosongkan jika praktikan sudah punya akun"
+              />
               <Pressable
                 onPress={() => setLihatPassword((x) => !x)}
                 hitSlop={8}
@@ -475,10 +490,15 @@ function ModalUbah({
                 <Text style={gaya.caption}>{lihatPassword ? 'Sembunyikan' : 'Tampilkan'} password</Text>
               </Pressable>
             </View>
-            <Text style={gaya.label}>Kelas</Text>
+            <Isian
+              label="Kode Kelas (mis. A1–F2 atau A–E)"
+              value={d.kelas}
+              onChange={(v) => ubah('kelas', v.trim().toUpperCase().slice(0, 2))}
+              placeholder="A1"
+            />
             <View style={gaya.chipRow}>
               {KODE_KELAS_VALID.map((k) => (
-                <Chip key={k} label={`Kelas ${k}`} aktif={d.kelas === k} onPress={() => ubah('kelas', k)} />
+                <Chip key={k} label={k} aktif={d.kelas === k} onPress={() => ubah('kelas', k)} />
               ))}
             </View>
           </ScrollView>
