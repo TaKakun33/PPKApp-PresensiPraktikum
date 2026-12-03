@@ -154,17 +154,29 @@ async function bookingKelas(kelasIds: string[]): Promise<LabBooking[]> {
   return hasil;
 }
 
-type InfoKelas = { id: string; namaKelas: string; praktikum: string; pesertaIds: string[] };
+type InfoKelas = {
+  id: string;
+  namaKelas: string;
+  praktikum: string;
+  pesertaIds: string[];
+  asistenIds: string[];
+};
 
 async function getInfoKelas(kelasId: string): Promise<InfoKelas | null> {
   const snap = await getDoc(doc(db, 'classes', kelasId));
   if (!snap.exists()) return null;
-  const d = (snap.data() ?? {}) as Partial<InfoKelas>;
+  const d = (snap.data() ?? {}) as Partial<InfoKelas> & { asistenId?: string };
+  const asistenIds = Array.isArray(d.asistenIds) && d.asistenIds.length > 0
+    ? d.asistenIds
+    : d.asistenId
+      ? [d.asistenId]
+      : [];
   return {
     id: kelasId,
     namaKelas: d.namaKelas ?? '',
     praktikum: d.praktikum ?? '',
     pesertaIds: Array.isArray(d.pesertaIds) ? d.pesertaIds : [],
+    asistenIds,
   };
 }
 
@@ -181,12 +193,13 @@ function labelKelas(k: InfoKelas): string {
 export async function cekBentrokSesi(params: {
   kelasId: string;
   pesertaIds: string[];
+  asistenIds?: string[];
   labKode: string;
   tanggal: string;
   slot: number;
   kecualiSessionId?: string;
 }): Promise<void> {
-  const { kelasId, pesertaIds, labKode, tanggal, slot, kecualiSessionId } = params;
+  const { kelasId, pesertaIds, asistenIds = [], labKode, tanggal, slot, kecualiSessionId } = params;
   const lain = (await bookingPadaSlot(tanggal, slot)).filter((b) => b.sessionId !== kecualiSessionId);
 
   if (lain.some((b) => b.labKode === labKode)) {
@@ -197,15 +210,29 @@ export async function cekBentrokSesi(params: {
   }
 
   const peserta = new Set(pesertaIds);
-  if (peserta.size === 0) return;
+  const asisten = new Set(asistenIds);
+  if (peserta.size === 0 && asisten.size === 0) return;
+
   for (const kelasLainId of new Set(lain.map((b) => b.kelasId))) {
     const kelasLain = await getInfoKelas(kelasLainId);
     if (!kelasLain) continue;
-    const bentrok = kelasLain.pesertaIds.filter((uid) => peserta.has(uid)).length;
-    if (bentrok > 0) {
-      throw new Error(
-        `${bentrok} praktikan kelas ini juga mengikuti ${labelKelas(kelasLain)} yang punya sesi pada jam tersebut.`,
-      );
+
+    if (asisten.size > 0) {
+      const bentrokAsprak = kelasLain.asistenIds.filter((uid) => asisten.has(uid)).length;
+      if (bentrokAsprak > 0) {
+        throw new Error(
+          `Asprak pengampu kelas ini juga mengampu ${labelKelas(kelasLain)} yang punya sesi pada jam tersebut.`,
+        );
+      }
+    }
+
+    if (peserta.size > 0) {
+      const bentrok = kelasLain.pesertaIds.filter((uid) => peserta.has(uid)).length;
+      if (bentrok > 0) {
+        throw new Error(
+          `${bentrok} praktikan kelas ini juga mengikuti ${labelKelas(kelasLain)} yang punya sesi pada jam tersebut.`,
+        );
+      }
     }
   }
 }
