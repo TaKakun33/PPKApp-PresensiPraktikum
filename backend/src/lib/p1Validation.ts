@@ -118,6 +118,31 @@ export function aslabBerwenangAtasMatkul(scopeSlugs: string[], praktikumSlug: st
   return scopeSlugs.includes(praktikumSlug);
 }
 
+/** Ambil daftar kode lab yang ditugaskan ke profil Aslab (selaras dengan aslabDashboardService). */
+export function extractLabCodesFromProfile(profilData: Record<string, unknown> | undefined): string[] {
+  if (!profilData) return [];
+  const rawFields = [
+    profilData.labCodes,
+    profilData.labIds,
+    profilData.assignedLabCodes,
+    profilData.labs,
+    profilData.labKode,
+  ];
+  const hasil = new Set<string>();
+  for (const field of rawFields) {
+    if (typeof field === 'string' && field.trim()) {
+      hasil.add(field.trim().toUpperCase());
+    } else if (Array.isArray(field)) {
+      for (const item of field) {
+        if (typeof item === 'string' && item.trim()) {
+          hasil.add(item.trim().toUpperCase());
+        }
+      }
+    }
+  }
+  return [...hasil];
+}
+
 /** ID dokumen deterministik untuk menegakkan aturan 1 praktikan = 1 kelas per mata kuliah. */
 export function enrollmentDocId(praktikumId: string, userId: string): string {
   return `${praktikumId}_${userId}`;
