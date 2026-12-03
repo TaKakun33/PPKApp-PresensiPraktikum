@@ -450,11 +450,11 @@ export default function MasterKelasScreen() {
               />
             </View>
 
-            {scopeSlugs.length === 0 ? (
+            {scopeSlugs.length === 0 && (profile?.labCodes ?? []).length === 0 ? (
               <View style={styles.warnBanner}>
                 <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
                 <Text style={styles.warnBannerText}>
-                  Profil Aslab belum memiliki field users.praktikumIds (cakupan mata kuliah). Operasi tulis di server memerlukan penetapan cakupan mata kuliah terlebih dahulu.
+                  Profil Aslab belum memiliki field users.praktikumIds atau labCodes. Tetapkan cakupan mata kuliah/lab agar operasi tulis di server diizinkan.
                 </Text>
               </View>
             ) : null}
