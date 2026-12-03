@@ -1,5 +1,6 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
+import { resolveCakupanMatkulAslab } from './distribusi';
 import { getAdminDb, HttpError } from './firebaseAdmin';
 import { formatRupiahServer, sendServerNotification } from './notifications';
 import {
@@ -10,7 +11,6 @@ import {
   DEFAULT_LATE_FEE_AMOUNT,
   formatLateFeeInvoiceNumber,
   LATE_FEE_CURRENCY,
-  normalisasiCakupanMatkulAslab,
   resolvePraktikumIdKelas,
   resolveTrustedLateFeeConfig,
   waktuWibServer,
@@ -354,7 +354,7 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
       throw new HttpError(403, 'session/forbidden', 'Hanya asisten pengampu kelas ini yang dapat menutup sesi.');
     }
   } else if (callerRole === 'aslab') {
-    const scope = normalisasiCakupanMatkulAslab(callerSnap.get('praktikumIds'));
+    const scope = await resolveCakupanMatkulAslab(db, callerUid, callerSnap.data());
     const praktikumId = resolvePraktikumIdKelas(kelasId, kelasData);
     if (!praktikumId || !aslabBerwenangAtasMatkul(scope, praktikumId)) {
       throw new HttpError(403, 'session/forbidden', 'Aslab tidak memiliki wewenang atas mata kuliah sesi ini.');
