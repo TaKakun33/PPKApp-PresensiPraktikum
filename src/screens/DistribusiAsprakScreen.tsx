@@ -32,9 +32,10 @@ import {
   gaya,
 } from '../components/distribusi/DistribusiUI';
 import { colors, layout } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc } from '../lib/types';
-import { getDaftarPraktikum } from '../services/classService';
+import { getDaftarPraktikum, slugPraktikum } from '../services/classService';
 import {
   ambilKelasPraktikum,
   bagikanTemplate,
@@ -43,14 +44,14 @@ import {
   type HasilProses,
 } from '../services/labDistributionService';
 import { barisAsprakDariXlsx, validasiAsprak, type BarisAsprak, type DataAsprak } from '../utils/excelAsprak';
-import { KODE_KELAS_VALID } from '../utils/excelPraktikan';
+import { KODE_KELAS_VALID, kodeKelasValid } from '../utils/excelPraktikan';
 
 function statusBaris(b: BarisAsprak): 'valid' | 'invalid' | 'tolak' {
   if (b.keputusan === 'tolak') return 'tolak';
   return b.masalah.length ? 'invalid' : 'valid';
 }
 
-/** Validasi file + kondisi kelas saat ini (kelas belum dibuat, kuota Asprak per kelas). */
+/** Validasi file + kondisi kelas saat ini (kuota Asprak per kelas; kelas baru otomatis dibuat server). */
 function validasiDenganKelas(baris: BarisAsprak[], kelas: ClassDoc[]): BarisAsprak[] {
   const perKode = new Map(kelas.filter((k) => k.kode).map((k) => [k.kode as string, k]));
   const tambahanPerKode = new Map<string, number>();
@@ -58,11 +59,11 @@ function validasiDenganKelas(baris: BarisAsprak[], kelas: ClassDoc[]): BarisAspr
     if (b.keputusan === 'terima') tambahanPerKode.set(b.data.kelas, (tambahanPerKode.get(b.data.kelas) ?? 0) + 1);
   }
   return validasiAsprak(baris).map((b) => {
-    if (b.keputusan !== 'terima' || !(KODE_KELAS_VALID as readonly string[]).includes(b.data.kelas)) return b;
+    if (b.keputusan !== 'terima' || !kodeKelasValid(b.data.kelas)) return b;
     const cls = perKode.get(b.data.kelas);
+    if (!cls) return b;
     const m = [...b.masalah];
-    if (!cls) m.push(`Kelas ${b.data.kelas} belum dibuat untuk mata kuliah ini`);
-    else if (cls.asistenIds.length + (tambahanPerKode.get(b.data.kelas) ?? 0) > MAKS_ASISTEN_KELAS) {
+    if (cls.asistenIds.length + (tambahanPerKode.get(b.data.kelas) ?? 0) > MAKS_ASISTEN_KELAS) {
       m.push(`Kelas ${b.data.kelas} sudah punya ${cls.asistenIds.length} Asprak (maks ${MAKS_ASISTEN_KELAS})`);
     }
     return { ...b, masalah: m };
@@ -70,6 +71,7 @@ function validasiDenganKelas(baris: BarisAsprak[], kelas: ClassDoc[]): BarisAspr
 }
 
 export default function DistribusiAsprakScreen() {
+  const { profile } = useAuth();
   const insets = useSafeAreaInsets();
   const [daftarPraktikum, setDaftarPraktikum] = useState<string[] | null>(null);
   const [praktikum, setPraktikum] = useState<string | null>(null);
@@ -85,10 +87,17 @@ export default function DistribusiAsprakScreen() {
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
   useEffect(() => {
+    const scope = profile?.praktikumIds ?? [];
     getDaftarPraktikum()
-      .then(setDaftarPraktikum)
+      .then((list) => {
+        if (scope.length > 0 && !scope.includes('*')) {
+          setDaftarPraktikum(list.filter((nama) => scope.includes(slugPraktikum(nama))));
+        } else {
+          setDaftarPraktikum(list);
+        }
+      })
       .catch(() => setDaftarPraktikum([]));
-  }, []);
+  }, [profile?.praktikumIds]);
 
   useEffect(() => {
     if (!praktikum) return;
@@ -429,10 +438,15 @@ function ModalAsprak({
             keyboardType="email-address"
             placeholder="nama@example.com"
           />
-          <Text style={gaya.label}>Kelas</Text>
+          <Isian
+            label="Kode Kelas (mis. A1–F2 atau A–E)"
+            value={d.kelas}
+            onChange={(v) => setD((p) => ({ ...p, kelas: v.trim().toUpperCase().slice(0, 2) }))}
+            placeholder="A1"
+          />
           <View style={gaya.chipRow}>
             {KODE_KELAS_VALID.map((k) => (
-              <Chip key={k} label={`Kelas ${k}`} aktif={d.kelas === k} onPress={() => setD((p) => ({ ...p, kelas: k }))} />
+              <Chip key={k} label={k} aktif={d.kelas === k} onPress={() => setD((p) => ({ ...p, kelas: k }))} />
             ))}
           </View>
           <View style={gaya.aksiRow}>

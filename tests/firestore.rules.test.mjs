@@ -851,6 +851,17 @@ test('Praktikan dan Asisten tidak dapat membuat dokumen lateFees palsu dari klie
   await assertFails(setDoc(doc(dbFor(ASISTEN_UID), 'lateFees', `${SESI_ID}_${PRAKTIKAN_UID}`), fakePayload));
 });
 
+test('Klien tidak dapat menulis koleksi enrollments secara langsung (hanya backend Admin SDK)', async () => {
+  const payload = {
+    praktikumId: 'ppk',
+    kelasId: KELAS_ID,
+    userId: PRAKTIKAN_UID,
+  };
+  await assertFails(setDoc(doc(dbFor(PRAKTIKAN_UID), 'enrollments', `ppk_${PRAKTIKAN_UID}`), payload));
+  await assertFails(setDoc(doc(dbFor(ASISTEN_UID), 'enrollments', `ppk_${PRAKTIKAN_UID}`), payload));
+  await assertFails(setDoc(doc(dbFor(ASLAB_UID), 'enrollments', `ppk_${PRAKTIKAN_UID}`), payload));
+});
+
 test('Praktikan dapat membaca profil sendiri, kelas terdaftar, dan sessions', async () => {
   const db = dbFor(PRAKTIKAN_UID);
   assert.equal((await assertSucceeds(getDoc(doc(db, 'users', PRAKTIKAN_UID)))).exists(), true);

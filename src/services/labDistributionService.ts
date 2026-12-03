@@ -51,7 +51,7 @@ function ringkas(results: HasilBaris[]): HasilProses {
 
 // Pemanggilan backend
 
-async function panggil<T>(path: string, init: { method: 'GET' | 'POST'; body?: object }): Promise<T> {
+async function panggil<T>(path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: object }): Promise<T> {
   if (!URL_BACKEND) {
     throw new ImportError('URL backend belum diatur. Isi EXPO_PUBLIC_PAYMENT_API_URL di .env dengan domain Vercel.');
   }
@@ -128,9 +128,28 @@ async function kirimPerPotongan<T>(
 const kirimKe = (path: string, body: (potongan: unknown[]) => object) => async (potongan: unknown[]) =>
   bersihkan((await panggil<{ results: unknown }>(path, { method: 'POST', body: body(potongan) })).results);
 
-// SRS-40: import praktikan
+// Pengelolaan kelas (tambah & hapus kelas lewat backend Admin SDK: Aslab & Asprak)
 
-/** SRS-40: buat akun praktikan dari baris yang DITERIMA & VALID, lalu tempatkan ke kelasnya. */
+export async function buatKelasBackend(input: {
+  praktikum: string;
+  kode: string;
+}): Promise<{ kelasId: string; kode: string; praktikum: string; praktikumId: string }> {
+  return panggil<{ kelasId: string; kode: string; praktikum: string; praktikumId: string }>(
+    '/api/distribusi/kelas',
+    { method: 'POST', body: input },
+  );
+}
+
+export async function hapusKelasBackend(kelasId: string): Promise<{ kelasId: string; removedPeserta: number }> {
+  return panggil<{ kelasId: string; removedPeserta: number }>('/api/distribusi/kelas', {
+    method: 'DELETE',
+    body: { kelasId },
+  });
+}
+
+// SRS-40: import praktikan & assign praktikan existing
+
+/** SRS-40: buat akun praktikan baru atau masukkan praktikan lama ke kelasnya (aturan 1 kelas/matkul). */
 export function importPraktikan(input: {
   praktikum: string;
   baris: BarisImport[];
@@ -147,6 +166,20 @@ export function importPraktikan(input: {
     rows,
     (r) => r.nim,
     kirimKe('/api/distribusi/import-praktikan', (p) => ({ praktikum: input.praktikum, rows: p })),
+    input.onProgres,
+  );
+}
+
+/** Tempatkan praktikan yang sudah punya akun ke kelas berdasarkan NIM + kode kelas. */
+export function assignPraktikanExisting(input: {
+  praktikum: string;
+  rows: { nim: string; kelas: string }[];
+  onProgres?: OnProgres;
+}): Promise<HasilProses> {
+  return kirimPerPotongan(
+    input.rows,
+    (r) => r.nim,
+    kirimKe('/api/distribusi/assign-praktikan', (p) => ({ praktikum: input.praktikum, rows: p })),
     input.onProgres,
   );
 }

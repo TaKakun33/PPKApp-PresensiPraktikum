@@ -12,8 +12,8 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
-    await verifikasiAslab(req);
-    const results = await importPraktikan(await bacaBody(req));
+    const actor = await verifikasiAslab(req);
+    const results = await importPraktikan(await bacaBody(req), actor);
     return jsonResponse(ringkas(results));
   } catch (err) {
     if (err instanceof HttpError) {

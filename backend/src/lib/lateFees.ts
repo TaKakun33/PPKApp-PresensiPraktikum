@@ -1,14 +1,17 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
+import { resolveCakupanMatkulAslab } from './distribusi';
 import { getAdminDb, HttpError } from './firebaseAdmin';
 import { formatRupiahServer, sendServerNotification } from './notifications';
 import {
   asistenIdsFromClassData,
+  aslabBerwenangAtasMatkul,
   calculateLatenessServer,
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LATE_FEE_AMOUNT,
   formatLateFeeInvoiceNumber,
   LATE_FEE_CURRENCY,
+  resolvePraktikumIdKelas,
   resolveTrustedLateFeeConfig,
   waktuWibServer,
   type LateCalculationServer,
@@ -298,4 +301,200 @@ export async function evaluateAndCreateLateFeeServer(params: {
   }
 
   return txResult;
+}
+
+export type CloseSessionLateFeeSummary = {
+  sessionId: string;
+  closedNow: boolean;
+  lateFees: {
+    evaluated: number;
+    created: number;
+    alreadyExists: number;
+    onTime: number;
+    exempt: number;
+  };
+};
+
+/**
+ * Tutup sesi praktikum di server (Admin SDK) sekaligus rekonsiliasi SEMUA presensi terlambat pada sesi tersebut.
+ * Menjamin tagihan denda tetap terbentuk meski perangkat praktikan sempat mati/offline/dimodifikasi saat presensi.
+ */
+export async function closeSessionAndEvaluateLateFeesServer(params: {
+  callerUid: string;
+  sessionId: string;
+}): Promise<CloseSessionLateFeeSummary> {
+  const { callerUid, sessionId } = params;
+  const db = getAdminDb();
+
+  const sessionRef = db.collection('sessions').doc(sessionId);
+  const [callerSnap, sessionSnap, settingsSnap] = await Promise.all([
+    db.collection('users').doc(callerUid).get(),
+    sessionRef.get(),
+    db.collection('settings').doc('lateFee').get(),
+  ]);
+
+  if (!sessionSnap.exists) {
+    throw new HttpError(404, 'session/not-found', 'Sesi praktikum tidak ditemukan.');
+  }
+
+  const sesi = (sessionSnap.data() ?? {}) as Record<string, unknown>;
+  const kelasId = typeof sesi.kelasId === 'string' ? sesi.kelasId.trim() : '';
+  const callerRole = typeof callerSnap.get('role') === 'string' ? String(callerSnap.get('role')) : '';
+
+  if (!kelasId) {
+    throw new HttpError(400, 'session/missing-class', 'Sesi tidak terhubung dengan kelas yang valid.');
+  }
+
+  const kelasSnap = await db.collection('classes').doc(kelasId).get();
+  const kelasData = kelasSnap.data() as Record<string, unknown> | undefined;
+
+  if (callerRole === 'asisten') {
+    const pengampu = asistenIdsFromClassData(kelasData);
+    if (!pengampu.includes(callerUid)) {
+      throw new HttpError(403, 'session/forbidden', 'Hanya asisten pengampu kelas ini yang dapat menutup sesi.');
+    }
+  } else if (callerRole === 'aslab') {
+    const scope = await resolveCakupanMatkulAslab(db, callerUid, callerSnap.data());
+    const praktikumId = resolvePraktikumIdKelas(kelasId, kelasData);
+    if (!praktikumId || !aslabBerwenangAtasMatkul(scope, praktikumId)) {
+      throw new HttpError(403, 'session/forbidden', 'Aslab tidak memiliki wewenang atas mata kuliah sesi ini.');
+    }
+  } else {
+    throw new HttpError(403, 'session/forbidden', 'Hanya asisten pengampu atau Aslab yang dapat menutup sesi.');
+  }
+
+  const currentStatus = typeof sesi.status === 'string' ? sesi.status : '';
+  if (currentStatus === 'belum_dibuka') {
+    throw new HttpError(400, 'session/not-open', 'Hanya sesi yang sedang dibuka yang bisa ditutup.');
+  }
+
+  let closedNow = false;
+  if (currentStatus === 'dibuka') {
+    await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(sessionRef);
+      if (fresh.exists && fresh.get('status') === 'dibuka') {
+        tx.update(sessionRef, {
+          status: 'ditutup',
+          closedAt: FieldValue.serverTimestamp(),
+          closedBy: callerUid,
+        });
+        closedNow = true;
+      }
+    });
+  }
+
+  // Ambil konfigurasi tepercaya (labs.graceMenit -> session -> settings -> default)
+  const labKode = typeof sesi.labKode === 'string' ? sesi.labKode.trim() : '';
+  const labSnap = labKode ? await db.collection('labs').doc(labKode).get() : null;
+  const settingsData = settingsSnap.exists ? (settingsSnap.data() as Record<string, unknown>) : undefined;
+  const config = resolveTrustedLateFeeConfig({
+    labGraceMenit: labSnap?.exists ? labSnap.get('graceMenit') : undefined,
+    sessionGracePeriodMinutes: sesi.gracePeriodMinutes,
+    settingsGracePeriodMinutes: settingsData?.gracePeriodMinutes,
+    settingsAmount: settingsData?.amount,
+  });
+
+  // Rekonsiliasi semua presensi pada sesi ini secara idempoten.
+  const attSnaps = await db.collection('attendances').where('sessionId', '==', sessionId).get();
+  const summary = { evaluated: attSnaps.size, created: 0, alreadyExists: 0, onTime: 0, exempt: 0 };
+
+  for (const attDoc of attSnaps.docs) {
+    const att = (attDoc.data() ?? {}) as Record<string, unknown>;
+    const userId = typeof att.userId === 'string' ? att.userId.trim() : '';
+    if (!userId) continue;
+
+    const docId = `${sessionId}_${userId}`;
+    const leaveRef = db.collection('leaveRequests').doc(docId);
+    const invRef = db.collection('lateFees').doc(docId);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const [leaveSnap, invSnap] = await Promise.all([tx.get(leaveRef), tx.get(invRef)]);
+
+      if (leaveSnap.exists && leaveSnap.get('status') === 'diterima') {
+        return { kind: 'exempt' as const };
+      }
+      if (invSnap.exists) {
+        return { kind: 'already_exists' as const };
+      }
+
+      const serverAttendedAt = att.waktuHadir ?? att.checkedInAt ?? null;
+      const attendedAtMs = timestampToMillisServer(serverAttendedAt);
+      const calculation = calculateLatenessServer({
+        tanggal: typeof sesi.tanggal === 'string' ? sesi.tanggal : '',
+        waktuMulai: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
+        attendedAtMs,
+        gracePeriodMinutes: config.gracePeriodMinutes,
+      });
+
+      if (!calculation.valid || !calculation.isLate) {
+        return { kind: 'on_time' as const };
+      }
+
+      const nowServer = FieldValue.serverTimestamp();
+      const attendedAtStored =
+        serverAttendedAt instanceof Timestamp
+          ? serverAttendedAt
+          : Timestamp.fromMillis(calculation.attendedAtMs);
+
+      const praktikum = typeof sesi.praktikum === 'string' ? sesi.praktikum : '';
+      tx.set(invRef, {
+        invoiceNumber: formatLateFeeInvoiceNumber(sessionId, userId),
+        eventType: 'late_attendance' as const,
+        sessionId,
+        kelasId,
+        labKode: labKode || null,
+        praktikum,
+        ruangan: typeof sesi.ruangan === 'string' ? sesi.ruangan : '',
+        tanggalSesi: typeof sesi.tanggal === 'string' ? sesi.tanggal : '',
+        waktuMulaiSesi: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
+        userId,
+        nama: typeof att.nama === 'string' ? att.nama : '',
+        nim: typeof att.nim === 'string' ? att.nim : '',
+        sessionStartMs: calculation.sessionStartMs,
+        gracePeriodMinutes: config.gracePeriodMinutes,
+        attendedAt: attendedAtStored,
+        attendedAtMs: calculation.attendedAtMs,
+        lateMinutes: calculation.lateMinutes,
+        minutesPastGrace: calculation.minutesPastGrace,
+        amount: config.amount,
+        currency: LATE_FEE_CURRENCY,
+        status: 'unpaid' as const,
+        attendanceStatus: 'hadir' as const,
+        paymentOrderId: null,
+        paidAt: null,
+        notifiedCreatedAt: nowServer,
+        createdAt: nowServer,
+        updatedAt: nowServer,
+      });
+
+      return {
+        kind: 'created' as const,
+        docId,
+        userId,
+        praktikum,
+        lateMinutes: calculation.lateMinutes,
+        amount: config.amount,
+      };
+    });
+
+    if (outcome.kind === 'exempt') summary.exempt += 1;
+    else if (outcome.kind === 'already_exists') summary.alreadyExists += 1;
+    else if (outcome.kind === 'on_time') summary.onTime += 1;
+    else if (outcome.kind === 'created') {
+      summary.created += 1;
+      const nominalTeks = formatRupiahServer(outcome.amount);
+      try {
+        await sendServerNotification({
+          userId: outcome.userId,
+          judul: 'Tagihan Denda Baru 🧾',
+          isi: `Kamu tercatat terlambat ${outcome.lateMinutes} menit pada sesi ${outcome.praktikum || 'Praktikum'}. Tagihan denda sebesar ${nominalTeks} telah dibuat.`,
+          data: { layar: 'tagihan', id: outcome.docId },
+        });
+      } catch (err) {
+        console.error('[sessions/close] Gagal kirim notifikasi denda:', err);
+      }
+    }
+  }
+
+  return { sessionId, closedNow, lateFees: summary };
 }

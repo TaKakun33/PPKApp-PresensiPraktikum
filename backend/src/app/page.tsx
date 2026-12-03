@@ -10,10 +10,13 @@ export default function HomePage() {
       <h2 style={{ fontSize: 16, marginTop: 24 }}>Endpoint Aktif</h2>
       <ul style={{ color: '#334155', lineHeight: 1.8 }}>
         <li><code>GET /api/health</code> — Pemeriksaan status layanan &amp; daftar modul aktif</li>
-        <li><code>POST /api/distribusi/import-praktikan</code> — Bulk/single import akun praktikan (khusus Aslab)</li>
-        <li><code>POST /api/distribusi/asprak</code> — Distribusi Asprak ke kelas (khusus Aslab)</li>
-        <li><code>POST /api/distribusi/pindah</code> — Pindah anggota antar kelas dalam mata kuliah yang sama (khusus Aslab)</li>
+        <li><code>POST / DELETE /api/distribusi/kelas</code> — Tambah &amp; hapus kelas kode fleksibel A1–F2 / A–E (Aslab &amp; Asprak)</li>
+        <li><code>POST /api/distribusi/import-praktikan</code> — Bulk/single import akun baru &amp; praktikan lama + aturan 1 kelas/matkul (khusus Aslab)</li>
+        <li><code>POST /api/distribusi/assign-praktikan</code> — Masukkan praktikan yang sudah punya akun ke kelas via NIM (khusus Aslab)</li>
+        <li><code>POST /api/distribusi/asprak</code> — Distribusi Asprak ke kelas dengan cek bentrok jadwal (khusus Aslab)</li>
+        <li><code>POST /api/distribusi/pindah</code> — Pindah anggota antar kelas + cek bentrok &amp; sinkron enrollment (khusus Aslab)</li>
         <li><code>GET /api/distribusi/anggota</code> — Daftar anggota kelas untuk layar pindah anggota (khusus Aslab)</li>
+        <li><code>POST /api/sessions/close</code> — Tutup sesi &amp; rekonsiliasi otomatis seluruh denda keterlambatan di server</li>
         <li><code>POST /api/late-fees/evaluate</code> — Evaluasi keterlambatan &amp; pembuatan tagihan denda tepercaya</li>
         <li><code>POST /api/late-fees/notify</code> — Kirim notifikasi tagihan denda baru (idempoten)</li>
         <li><code>POST /api/payments/create</code> — Buat transaksi Midtrans Snap (wajib Firebase ID Token)</li>

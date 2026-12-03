@@ -8,6 +8,7 @@
 // Sesi milik KELAS: semua asisten pengampu kelas (maks. 2) bisa membuka, menutup, dan mengubahnya,
 // dan karena keduanya mendengarkan dokumen yang sama, status sesi selalu sama di kedua perangkat.
 // Bagian "KELOLA JADWAL" di akhir file ditambahkan Hadrian (feat/classsessioncrud, SRS-16).
+import { getIdToken } from "@react-native-firebase/auth";
 import {
   collection,
   doc,
@@ -28,7 +29,7 @@ import {
 
 import { STATUS_IZIN } from "../lib/constants";
 import type { StatusIzin, StatusSesi } from "../lib/constants";
-import { db } from "../lib/firebase";
+import { auth, db } from "../lib/firebase";
 import type { Attendance, ClassDoc, LeaveRequest, Profile, Session } from "../lib/types";
 import { dataKodePresensi } from "./attendanceService";
 import { BATAS_LEWAT_SESI_DIBUKA_MS } from "../utils/aktivitasLab";
@@ -316,10 +317,43 @@ export async function openSession(sessionId: string, asistenId: string): Promise
 /**
  * Tutup sesi (dibuka → ditutup). Hanya asisten pengampu.
  */
+const BACKEND_API_BASE = (process.env.EXPO_PUBLIC_PAYMENT_API_URL ?? "").trim().replace(/\/+$/, "");
+
+async function tutupSesiLewatBackend(sessionId: string): Promise<boolean> {
+  if (!BACKEND_API_BASE) return false;
+  const user = auth.currentUser;
+  if (!user) return false;
+  const token = await withTimeout(getIdToken(user), 8000);
+  const res = await withTimeout(
+    fetch(`${BACKEND_API_BASE}/api/sessions/close`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ sessionId }),
+    }),
+    20000,
+  );
+  const json = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+  if (!res.ok || !json?.ok) {
+    throw new Error(json?.message || `Gagal menutup sesi di server (kode ${res.status}).`);
+  }
+  return true;
+}
+
+/** Tutup sesi yang sedang dibuka sekaligus rekonsiliasi seluruh denda keterlambatan di server. */
 export async function closeSession(sessionId: string, asistenId: string): Promise<void> {
   const { ref, sesi } = await getOwnedSession(sessionId, asistenId);
   if (sesi.status !== "dibuka") {
     throw new Error("Hanya sesi yang sedang dibuka yang bisa ditutup.");
+  }
+
+  // Utamakan penutupan melalui backend agar seluruh presensi terlambat dievaluasi ulang secara tepercaya.
+  if (BACKEND_API_BASE) {
+    await tutupSesiLewatBackend(sessionId);
+    return;
   }
 
   await tungguTulis(
@@ -335,20 +369,22 @@ export function sesiLupaDitutup(sesi: Pick<Session, "status" | "tanggal" | "wakt
 }
 
 /**
- * Tutup otomatis sesi `dibuka` yang sudah lewat 1 jam dari jam selesai. Dipanggil dari layar asisten
- * (tidak ada server yang menjalankannya), jadi baru berjalan saat ada asisten pengampu membuka aplikasi.
- * Gagal menulis (offline, bukan pengampu, sudah ditutup perangkat lain) diabaikan; dicoba lagi pada pemanggilan berikutnya.
+ * Tutup otomatis sesi `dibuka` yang sudah lewat 1 jam dari jam selesai sekaligus evaluasi ulang denda di server.
  */
 export async function tutupSesiLupaDitutup(sesi: Session[]): Promise<void> {
   await Promise.all(
     sesi
       .filter((item) => sesiLupaDitutup(item))
-      .map((item) =>
-        withTimeout(
+      .map(async (item) => {
+        if (BACKEND_API_BASE) {
+          const ok = await tutupSesiLewatBackend(item.id).catch(() => false);
+          if (ok) return;
+        }
+        await withTimeout(
           updateDoc(doc(db, "sessions", item.id), { status: "ditutup" as StatusSesi, closedAt: serverTimestamp() }),
-          15000
-        ).catch(() => {})
-      )
+          15000,
+        ).catch(() => {});
+      })
   );
 }
 
@@ -530,6 +566,7 @@ async function siapkanJadwal(asistenId: string, data: SessionInput, kecualiSessi
   await cekBentrokSesi({
     kelasId: kelas.id,
     pesertaIds: kelas.pesertaIds,
+    asistenIds: kelas.asistenIds,
     labKode: lab.kode,
     tanggal: data.tanggal,
     slot: slot.slot,

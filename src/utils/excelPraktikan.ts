@@ -16,7 +16,15 @@ export type KolomTemplate = (typeof KOLOM_TEMPLATE)[number];
 export const MAKS_UKURAN_FILE = 2 * 1024 * 1024; // 2 MB
 export const MAKS_BARIS = 500;
 export const PASSWORD_MIN = 6; // batas minimum Firebase Authentication
-export const KODE_KELAS_VALID = ['A', 'B', 'C', 'D', 'E'] as const;
+export const KODE_KELAS_VALID = [
+  'A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'D1', 'D2', 'E1', 'E2', 'F1', 'F2',
+  'A', 'B', 'C', 'D', 'E',
+] as const;
+export const POLA_KODE_KELAS = /^[A-Z][0-9]?$/;
+
+export function kodeKelasValid(kode: string): boolean {
+  return POLA_KODE_KELAS.test(kode.trim().toUpperCase());
+}
 
 export type DataBaris = { nama: string; nim: string; email: string; password: string; kelas: string };
 
@@ -184,10 +192,9 @@ export function masalahBaris(d: DataBaris): string[] {
   else if (!POLA_NIM.test(d.nim)) m.push('NIM harus 5–20 digit angka');
   if (!d.email) m.push('Email kosong');
   else if (!POLA_EMAIL.test(d.email)) m.push('Format email tidak valid');
-  if (!d.password) m.push('Password kosong');
-  else if (d.password.length < PASSWORD_MIN) m.push(`Password minimal ${PASSWORD_MIN} karakter`);
+  if (d.password && d.password.length < PASSWORD_MIN) m.push(`Password minimal ${PASSWORD_MIN} karakter`);
   if (!d.kelas) m.push('Kelas kosong');
-  else if (!(KODE_KELAS_VALID as readonly string[]).includes(d.kelas)) m.push('Kelas harus A–E');
+  else if (!kodeKelasValid(d.kelas)) m.push('Kode kelas tidak valid (contoh: A1–F2 atau A–E)');
   return m;
 }
 

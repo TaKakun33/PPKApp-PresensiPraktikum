@@ -3,9 +3,15 @@ import { test } from 'node:test';
 
 import {
   asistenIdsFromClassData,
+  aslabBerwenangAtasMatkul,
   calculateLatenessServer,
+  cariSlotBentrok,
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LATE_FEE_AMOUNT,
+  enrollmentDocId,
+  extractLabCodesFromProfile,
+  kodeKelasValid,
+  normalisasiCakupanMatkulAslab,
   resolvePraktikumIdKelas,
   resolveTrustedLateFeeConfig,
   waktuWibServer,
@@ -82,4 +88,62 @@ test('asistenIdsFromClassData: mendukung fallback field legacy asistenId', () =>
   assert.deepEqual(asistenIdsFromClassData({ asistenId: 'u-legacy' }), ['u-legacy']);
   assert.deepEqual(asistenIdsFromClassData({ asistenIds: [], asistenId: 'u-legacy' }), ['u-legacy']);
   assert.deepEqual(asistenIdsFromClassData({}), []);
+});
+
+test('Kode kelas fleksibel: mendukung roster A1–F2 dan format lama A–E, menolak format tidak valid', () => {
+  for (const valid of ['A', 'E', 'F', 'A1', 'A2', 'B1', 'F2', 'f2', ' c1 ']) {
+    assert.equal(kodeKelasValid(valid), true, `Seharusnya valid: ${valid}`);
+  }
+  for (const invalid of ['', '1A', 'A12', 'AA', 'A-1', '12']) {
+    assert.equal(kodeKelasValid(invalid), false, `Seharusnya ditolak: ${invalid}`);
+  }
+  assert.equal(resolvePraktikumIdKelas('basis-data_F2', {}), 'basis-data');
+  assert.equal(resolvePraktikumIdKelas('dasar-pemrograman_A1', { praktikum: 'Dasar Pemrograman' }), 'dasar-pemrograman');
+});
+
+test('Cakupan Aslab per mata kuliah: menolak jika kosong atau di luar matkul tanggung jawab', () => {
+  const scope = normalisasiCakupanMatkulAslab(['Basis Data', 'struktur-data', '']);
+  assert.deepEqual(scope, ['basis-data', 'struktur-data']);
+  assert.equal(aslabBerwenangAtasMatkul(scope, 'basis-data'), true);
+  assert.equal(aslabBerwenangAtasMatkul(scope, 'sistem-operasi'), false);
+  assert.equal(aslabBerwenangAtasMatkul([], 'basis-data'), false);
+  assert.equal(aslabBerwenangAtasMatkul(['*'], 'sistem-operasi'), true);
+});
+
+test('Aturan 1 kelas per matkul: enrollmentDocId deterministik per praktikum dan user', () => {
+  assert.equal(enrollmentDocId('basis-data', 'uid-123'), 'basis-data_uid-123');
+  assert.notEqual(
+    enrollmentDocId('basis-data', 'uid-123'),
+    enrollmentDocId('struktur-data', 'uid-123'),
+  );
+});
+
+test('Cek bentrok jadwal Asprak/Praktikan: mendeteksi slot sama mendatang dan mengabaikan sesi lampau', () => {
+  const target = [
+    { kelasId: 'basis-data_A1', tanggal: '2026-12-01', slot: 1 }, // lampau
+    { kelasId: 'basis-data_A1', tanggal: '2026-12-05', slot: 2 }, // mendatang
+  ];
+  const lainBentrok = [
+    { kelasId: 'struktur-data_B1', tanggal: '2026-12-05', slot: 2 },
+  ];
+  const lainAman = [
+    { kelasId: 'struktur-data_B1', tanggal: '2026-12-01', slot: 1 }, // lampau sama -> diabaikan
+    { kelasId: 'struktur-data_B1', tanggal: '2026-12-05', slot: 3 }, // beda slot
+  ];
+  assert.deepEqual(
+    cariSlotBentrok(target, lainBentrok, '2026-12-03'),
+    { kelasId: 'struktur-data_B1', tanggal: '2026-12-05', slot: 2 },
+  );
+  assert.equal(cariSlotBentrok(target, lainAman, '2026-12-03'), null);
+});
+
+test('extractLabCodesFromProfile: membaca labCodes dan menormalisasi ke huruf besar unik', () => {
+  assert.deepEqual(
+    extractLabCodesFromProfile({
+      labCodes: ['AP', 'b', 'C', 'ap'],
+      labKode: 'lab1',
+    }),
+    ['AP', 'B', 'C', 'LAB1'],
+  );
+  assert.deepEqual(extractLabCodesFromProfile({}), []);
 });

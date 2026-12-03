@@ -11,6 +11,8 @@ export type Profile = {
   role: Role;
   nim?: string;
   kelasIds?: string[]; // diisi untuk praktikan agar bisa query sesi
+  praktikumIds?: string[]; // diisi untuk Aslab: daftar slug mata kuliah tanggung jawabnya (atau ['*'])
+  labCodes?: string[]; // diisi untuk Aslab: kode lab tanggung jawabnya (dipakai dashboard & fallback cakupan)
 };
 
 // Kelas: ID dokumen = `{praktikumId}_{kode}`, jadi Kelas A–E unik per praktikum.
