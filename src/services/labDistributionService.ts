@@ -51,7 +51,7 @@ function ringkas(results: HasilBaris[]): HasilProses {
 
 // Pemanggilan backend
 
-async function panggil<T>(path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: object }): Promise<T> {
+export async function panggil<T>(path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: object }): Promise<T> {
   if (!URL_BACKEND) {
     throw new ImportError('URL backend belum diatur. Isi EXPO_PUBLIC_PAYMENT_API_URL di .env dengan domain Vercel.');
   }

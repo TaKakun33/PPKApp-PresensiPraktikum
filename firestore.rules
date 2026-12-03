@@ -11,12 +11,15 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    // Akun yang ditangguhkan Aslab (users/{uid}.suspended == true) kehilangan hak Asisten/Praktikan.
     function isAsisten() {
-      return signedIn() && myProfile().get('role', '') == 'asisten';
+      return signedIn() && myProfile().get('role', '') == 'asisten'
+        && myProfile().get('suspended', false) != true;
     }
 
     function isPraktikan() {
-      return signedIn() && myProfile().get('role', '') == 'praktikan';
+      return signedIn() && myProfile().get('role', '') == 'praktikan'
+        && myProfile().get('suspended', false) != true;
     }
 
     // SRS-38/39 (Akmal): Aslab mengelola master lab. Tidak termasuk hasOperationalRole() — Aslab tetap

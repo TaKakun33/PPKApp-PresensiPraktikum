@@ -13,6 +13,7 @@ export type Profile = {
   kelasIds?: string[]; // diisi untuk praktikan agar bisa query sesi
   praktikumIds?: string[]; // diisi untuk Aslab: daftar slug mata kuliah tanggung jawabnya (atau ['*'])
   labCodes?: string[]; // diisi untuk Aslab: kode lab tanggung jawabnya (dipakai dashboard & fallback cakupan)
+  suspended?: boolean; // true = akun ditangguhkan Aslab (diatur lewat backend /api/users/suspend)
 };
 
 // Kelas: ID dokumen = `{praktikumId}_{kode}`, jadi Kelas A–E unik per praktikum.

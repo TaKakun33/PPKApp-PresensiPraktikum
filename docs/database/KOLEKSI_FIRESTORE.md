@@ -36,7 +36,8 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   tampil, yaitu menu praktikan atau menu asisten.
 - **ID dokumen:** UID dari Firebase Authentication.
 - **Field:** `nama`, `email`, `role` (`praktikan`/`asisten`), `nim` (praktikan saja), `kelasIds`
-  (daftar kelas yang diikuti praktikan), `createdAt`.
+  (daftar kelas yang diikuti praktikan), `createdAt`, `suspended` (opsional; `true` = akun ditangguhkan Aslab,
+  diatur lewat backend `/api/users/suspend`; akun juga di-disable di Firebase Auth).
 - **Ditulis oleh:** pengguna sendiri saat registrasi. Pengguna hanya boleh mengubah namanya.
   Asisten hanya boleh menambah atau mengurangi `kelasIds` praktikan untuk kelas yang dia ampu.
 
