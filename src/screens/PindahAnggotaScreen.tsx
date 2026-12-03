@@ -13,9 +13,10 @@ import PrimaryButton from '../components/PrimaryButton';
 import SelectField from '../components/SelectField';
 import { Angka, BarisHasil, Chip, Kartu, gaya } from '../components/distribusi/DistribusiUI';
 import { colors, layout } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc } from '../lib/types';
-import { getDaftarPraktikum } from '../services/classService';
+import { getDaftarPraktikum, slugPraktikum } from '../services/classService';
 import {
   ambilAnggota,
   ambilKelasPraktikum,
@@ -30,6 +31,7 @@ function labelKelas(k: ClassDoc): string {
 }
 
 export default function PindahAnggotaScreen() {
+  const { profile } = useAuth();
   const insets = useSafeAreaInsets();
   const [daftarPraktikum, setDaftarPraktikum] = useState<string[] | null>(null);
   const [praktikum, setPraktikum] = useState<string | null>(null);
@@ -46,10 +48,17 @@ export default function PindahAnggotaScreen() {
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
 
   useEffect(() => {
+    const scope = profile?.praktikumIds ?? [];
     getDaftarPraktikum()
-      .then(setDaftarPraktikum)
+      .then((list) => {
+        if (scope.length > 0 && !scope.includes('*')) {
+          setDaftarPraktikum(list.filter((nama) => scope.includes(slugPraktikum(nama))));
+        } else {
+          setDaftarPraktikum(list);
+        }
+      })
       .catch(() => setDaftarPraktikum([]));
-  }, []);
+  }, [profile?.praktikumIds]);
 
   useEffect(() => {
     if (!praktikum) return;
