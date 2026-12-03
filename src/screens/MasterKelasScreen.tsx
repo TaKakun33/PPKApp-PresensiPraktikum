@@ -1,6 +1,6 @@
 // Tab & layar Master Kelas untuk Aslab:
 // - Lihat seluruh kelas per mata kuliah (real-time dari Firestore, disaring sesuai cakupan Aslab).
-// - Tambah kelas baru (satuan maupun beberapa kode sekaligus, mendukung A1–F2 / A–E) lewat backend Admin SDK.
+// - Tambah kelas baru (satuan maupun beberapa kode sekaligus, kelompok A1–F2; kelas induk A–D dibuat otomatis saat import) lewat backend Admin SDK.
 // - Hapus kelas (otomatis membersihkan peserta & enrollment; ditolak bila ada sesi aktif).
 // - Masukkan praktikan yang sudah terdaftar ke kelas berdasarkan NIM (aturan 1 kelas per matkul).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -9,26 +9,28 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
+import PilihKodeGeser from '../components/PilihKodeGeser';
+import ScreenHeader from '../components/ScreenHeader';
+import Segmen from '../components/Segmen';
 import PrimaryButton from '../components/PrimaryButton';
 import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
-import { KODE_KELAS, kodeKelasValid, MAKS_ASISTEN_KELAS } from '../lib/constants';
+import { KODE_KELAS, MAKS_ASISTEN_KELAS } from '../lib/constants';
 import { db } from '../lib/firebase';
 import type { ClassDoc } from '../lib/types';
 import { asistenIdsKelas, labelKelas, pesanFirestore, slugPraktikum } from '../services/classService';
@@ -55,6 +57,10 @@ function mapClassDoc(id: string, raw: Record<string, unknown> | undefined): Clas
   };
 }
 
+
+/** Hanya kode kelompok (huruf + angka, mis. A1, B2, G1) yang boleh dibuat dari Master Kelas. */
+const kodeKelompokValid = (kode: string) => /^[A-Z][0-9]$/.test(kode.trim().toUpperCase());
+
 function slugDariKelas(cls: ClassDoc): string {
   if (cls.praktikumId) return cls.praktikumId;
   if (cls.praktikum) return slugPraktikum(cls.praktikum);
@@ -75,15 +81,15 @@ function TambahKelasModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const toggleKode = (k: string) => {
-    setKodeDipilih((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
-  };
-
   const tambahKodeManual = () => {
     const bersih = kodeManual.trim().toUpperCase();
     if (!bersih) return;
-    if (!kodeKelasValid(bersih)) {
-      setError('Kode kelas tidak valid. Gunakan 1 huruf atau huruf+angka (contoh: A1–F2, G1, A–E).');
+    if (!kodeKelompokValid(bersih)) {
+      setError(
+        /^[A-Z]$/.test(bersih)
+          ? `Kelas induk ${bersih} tidak dibuat dari sini: kelas induk (A–D) dibuat otomatis saat import praktikan. Masukkan kode kelompok, mis. ${bersih}1 atau ${bersih}2.`
+          : 'Kode kelompok tidak valid. Gunakan huruf + angka (contoh: A1, B2, G1).',
+      );
       return;
     }
     setError(null);
@@ -95,12 +101,20 @@ function TambahKelasModal({
     const nama = praktikum.trim().replace(/\s+/g, ' ');
     const targetKodes = [...kodeDipilih];
     const manualBersih = kodeManual.trim().toUpperCase();
-    if (manualBersih && kodeKelasValid(manualBersih) && !targetKodes.includes(manualBersih)) {
+    if (manualBersih && kodeKelompokValid(manualBersih) && !targetKodes.includes(manualBersih)) {
       targetKodes.push(manualBersih);
     }
 
     if (!nama) {
       setError('Nama mata kuliah praktikum wajib diisi.');
+      return;
+    }
+    // Pengaman: kelas induk satu huruf (A–D) tidak boleh dibuat manual dari Master Kelas.
+    const indukDitolak = targetKodes.filter((k) => !kodeKelompokValid(k));
+    if (indukDitolak.length > 0) {
+      setError(
+        `Kode ${indukDitolak.join(', ')} tidak bisa dibuat di sini. Kelas induk (A–D) dibuat otomatis saat import praktikan; gunakan kode kelompok seperti A1/A2.`,
+      );
       return;
     }
     if (targetKodes.length === 0) {
@@ -172,24 +186,10 @@ function TambahKelasModal({
             ) : null}
 
             <Text style={styles.label}>Pilih Kode Kelas (bisa pilih lebih dari satu)</Text>
-            <View style={styles.chipWrap}>
-              {KODE_KELAS.map((k) => {
-                const aktif = kodeDipilih.includes(k);
-                return (
-                  <Pressable
-                    key={k}
-                    onPress={() => toggleKode(k)}
-                    style={[styles.kodeChip, aktif && styles.kodeChipAktif]}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: aktif }}
-                  >
-                    <Text style={[styles.kodeChipText, aktif && styles.kodeChipTextAktif]}>{k}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <Text style={styles.helperText}>Ketuk satu kode, atau tahan lalu geser untuk memilih banyak sekaligus.</Text>
+            <PilihKodeGeser kode={KODE_KELOMPOK} dipilih={kodeDipilih} onChange={setKodeDipilih} />
 
-            <Text style={styles.label}>Atau tambah kode lain (mis. G1, H2)</Text>
+            <Text style={styles.label}>Atau tambah kode kelompok lain (mis. G1, H2)</Text>
             <View style={styles.inlineRow}>
               <TextInput
                 style={[styles.input, styles.flex]}
@@ -471,12 +471,20 @@ function PraktikanKelasPanel({ cls }: { cls: ClassDoc }) {
 
 export default function MasterKelasScreen() {
   const { profile } = useAuth();
-  const insets = useSafeAreaInsets();
   const [allClasses, setAllClasses] = useState<ClassDoc[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [filterMatkul, setFilterMatkul] = useState<string>('semua');
   const [openClassId, setOpenClassId] = useState<string | null>(null);
+  // Grup kelas induk yang sedang dibuka (kunci: `${slug}|${huruf}`). Default tertutup supaya ringkas.
+  const [grupTerbuka, setGrupTerbuka] = useState<Set<string>>(new Set());
+  const toggleGrup = (key: string) =>
+    setGrupTerbuka((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const [tambahOpen, setTambahOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState<ClassDoc | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -520,7 +528,46 @@ export default function MasterKelasScreen() {
     return scopedClasses.filter((cls) => slugDariKelas(cls) === filterMatkul);
   }, [scopedClasses, filterMatkul]);
 
+  // Kelompokkan per kelas induk: huruf pertama kode (A, A1, A2 → Kelas A) per mata kuliah.
+  // Di dalam grup, kelas induk (kode satu huruf) tampil paling atas lalu kelompoknya (A1, A2, ...).
+  const grupKelas = useMemo(() => {
+    const map = new Map<string, { key: string; huruf: string; praktikum: string; kelas: ClassDoc[] }>();
+    for (const cls of classesTampil) {
+      const kode = (cls.kode || cls.namaKelas || '?').trim().toUpperCase();
+      // Kelas induk (A–D) yang sudah kosong (semua praktikan sudah dibagi ke A1/A2) tidak ditampilkan;
+      // dokumennya tetap ada sebagai tujuan import berikutnya. Induk yang masih berisi tetap tampil.
+      if (/^[A-Z]$/.test(kode) && cls.pesertaIds.length === 0 && cls.asistenIds.length === 0) continue;
+      const huruf = kode.charAt(0);
+      const key = `${slugDariKelas(cls)}|${huruf}`;
+      const g = map.get(key) ?? { key, huruf, praktikum: cls.praktikum || slugDariKelas(cls), kelas: [] };
+      g.kelas.push(cls);
+      map.set(key, g);
+    }
+    const kodeDari = (c: ClassDoc) => (c.kode || c.namaKelas || '').toUpperCase();
+    return [...map.values()]
+      .map((g) => ({
+        ...g,
+        kelas: g.kelas.sort((a, b) => kodeDari(a).length - kodeDari(b).length || kodeDari(a).localeCompare(kodeDari(b))),
+      }))
+      .sort((a, b) => a.praktikum.localeCompare(b.praktikum, 'id') || a.huruf.localeCompare(b.huruf));
+  }, [classesTampil]);
+
+  const sections = useMemo(
+    () => grupKelas.map((g) => ({ ...g, data: grupTerbuka.has(g.key) ? g.kelas : [] })),
+    [grupKelas, grupTerbuka],
+  );
+
   const konfirmasiHapus = (cls: ClassDoc) => {
+    // Kelas induk (A–D) adalah tempat data resmi & tujuan import: tidak boleh dihapus dari sini,
+    // karena menghapusnya ikut mengeluarkan semua praktikan yang belum dibagi ke kelompok.
+    const kodeCls = (cls.kode || cls.namaKelas || '').trim().toUpperCase();
+    if (/^[A-Z]$/.test(kodeCls)) {
+      Alert.alert(
+        'Kelas induk tidak bisa dihapus',
+        `Kelas ${kodeCls} adalah kelas induk (data resmi). Bagi praktikannya ke kelompok ${kodeCls}1/${kodeCls}2 lewat Distribusi Praktikan; setelah kosong, kelas induk otomatis disembunyikan.`,
+      );
+      return;
+    }
     Alert.alert(
       'Hapus kelas?',
       `${labelKelas(cls)} (${cls.praktikum}) akan dihapus beserta ${cls.pesertaIds.length} keanggotaan peserta. Sesi yang sudah ada tetap aman, tetapi kelas dengan sesi aktif (dibuka) tidak dapat dihapus.`,
@@ -564,100 +611,101 @@ export default function MasterKelasScreen() {
   }
 
   return (
-    <View style={styles.screen}>
-      <FlatList
-        style={styles.flex}
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: insets.top + 16, paddingBottom: layout.tabBarSpace },
-        ]}
-        data={classesTampil}
+    <View style={[styles.screen, { paddingBottom: layout.tabBarSpace }]}>
+      <ScreenHeader title="Master Kelas" />
+      <View style={[styles.content, styles.kepalaIsi]}>
+      <View style={styles.headerBlock}>
+        <Text style={styles.subtitle}>
+          {scopedClasses.length} kelas · {daftarMatkul.length} mata kuliah
+        </Text>
+
+        {scopeSlugs.length === 0 && (profile?.labCodes ?? []).length === 0 ? (
+          <View style={styles.warnBanner}>
+            <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
+            <Text style={styles.warnBannerText}>
+              Profil Aslab belum memiliki field users.praktikumIds atau labCodes. Tetapkan cakupan mata kuliah/lab agar operasi tulis di server diizinkan.
+            </Text>
+          </View>
+        ) : null}
+
+        {daftarMatkul.length > 0 ? (
+          <Segmen
+            opsi={[
+              { key: 'semua', label: 'Semua', sub: String(scopedClasses.length) },
+              ...daftarMatkul.map(([slug, nama]) => ({
+                key: slug,
+                label: nama.replace(/^Praktikum\s+/i, ''),
+                sub: String(scopedClasses.filter((c) => slugDariKelas(c) === slug).length),
+              })),
+            ]}
+            aktif={filterMatkul}
+            onPilih={setFilterMatkul}
+          />
+        ) : null}
+
+        {/* Tombol tambah memanjang di bawah filter (bukan di header) supaya header semua tab seragam. */}
+        <PrimaryButton
+          label="Tambah Kelas"
+          icon="add"
+          onPress={() => setTambahOpen(true)}
+          accessibilityLabel="Tambah kelas baru"
+        />
+      </View>
+      </View>
+      {/* Daftar kelas: mengisi sisa layar, isinya di-scroll di dalam; header tetap diam. */}
+      <SectionList
+        style={styles.daftar}
+        contentContainerStyle={styles.content}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+        stickySectionHeadersEnabled={false}
+        sections={sections}
         keyExtractor={(item) => item.id}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
-        ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            <View style={styles.headerRow}>
+        SectionSeparatorComponent={() => <View style={styles.separator} />}
+        renderSectionHeader={({ section }) => {
+          const buka = grupTerbuka.has(section.key);
+          const praktikan = section.kelas.reduce((n, c) => n + c.pesertaIds.length, 0);
+          const asprak = new Set(section.kelas.flatMap((c) => c.asistenIds)).size;
+          const kode = section.kelas.map((c) => (c.kode || c.namaKelas || '?').toUpperCase()).join(', ');
+          return (
+            <Pressable
+              onPress={() => toggleGrup(section.key)}
+              style={({ pressed }) => [styles.grup, buka && styles.grupBuka, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: buka }}
+              accessibilityLabel={`Kelas ${section.huruf} ${section.praktikum}, ${section.kelas.length} kelas, ${praktikan} praktikan`}
+            >
+              <View style={styles.grupHuruf}>
+                <Text style={styles.grupHurufTeks}>{section.huruf}</Text>
+              </View>
               <View style={styles.flex}>
-                <Text style={styles.title} accessibilityRole="header">
-                  Master Kelas
+                <Text style={styles.cardTitle}>Kelas {section.huruf}</Text>
+                <Text style={styles.cardSubtitle} numberOfLines={1}>
+                  {section.praktikum}
                 </Text>
-                <Text style={styles.subtitle}>
-                  {scopedClasses.length} kelas · {daftarMatkul.length} mata kuliah
-                </Text>
-              </View>
-              <PrimaryButton
-                label="Kelas"
-                size="sm"
-                icon="add"
-                onPress={() => setTambahOpen(true)}
-                accessibilityLabel="Tambah kelas baru"
-                style={styles.addBtn}
-              />
-            </View>
-
-            {scopeSlugs.length === 0 && (profile?.labCodes ?? []).length === 0 ? (
-              <View style={styles.warnBanner}>
-                <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
-                <Text style={styles.warnBannerText}>
-                  Profil Aslab belum memiliki field users.praktikumIds atau labCodes. Tetapkan cakupan mata kuliah/lab agar operasi tulis di server diizinkan.
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {kode} · {praktikan} praktikan · {asprak} Asprak
                 </Text>
               </View>
-            ) : null}
-
-            {daftarMatkul.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                <Pressable
-                  onPress={() => setFilterMatkul('semua')}
-                  style={[styles.filterChip, filterMatkul === 'semua' && styles.filterChipAktif]}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: filterMatkul === 'semua' }}
-                >
-                  <Text
-                    style={[
-                      styles.filterText,
-                      filterMatkul === 'semua' && styles.filterTextAktif,
-                    ]}
-                  >
-                    Semua ({scopedClasses.length})
-                  </Text>
-                </Pressable>
-                {daftarMatkul.map(([slug, nama]) => {
-                  const aktif = filterMatkul === slug;
-                  const jumlah = scopedClasses.filter((c) => slugDariKelas(c) === slug).length;
-                  return (
-                    <Pressable
-                      key={slug}
-                      onPress={() => setFilterMatkul(slug)}
-                      style={[styles.filterChip, aktif && styles.filterChipAktif]}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: aktif }}
-                    >
-                      <Text style={[styles.filterText, aktif && styles.filterTextAktif]}>
-                        {nama} ({jumlah})
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
-          </View>
-        }
+              <Ionicons name={buka ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textSecondary} />
+            </Pressable>
+          );
+        }}
         ListEmptyComponent={
           <EmptyState
             icon="school-outline"
             title="Belum ada kelas"
-            message="Tekan tombol + Kelas di atas untuk membuat kelas baru (mendukung kode A1–F2 maupun A–E)."
+            message="Tekan tombol + Kelas di atas untuk membuat kelas baru untuk kelompok lab (A1–F2). Kelas induk A–D dibuat otomatis saat import praktikan."
           />
         }
         renderItem={({ item }) => {
           const sedangHapus = deletingId === item.id;
           const terbuka = openClassId === item.id;
           return (
-            <View style={styles.card}>
+            <View
+              style={styles.card}
+            >
               <View style={styles.cardTop}>
                 <View style={styles.flex}>
                   <Text style={styles.cardTitle}>{labelKelas(item)}</Text>
@@ -716,22 +764,20 @@ export default function MasterKelasScreen() {
                   </Text>
                 </Pressable>
 
+                {/* Hapus: ikon saja di pojok kanan bawah supaya baris aksi tidak penuh. */}
                 <Pressable
                   onPress={() => konfirmasiHapus(item)}
                   disabled={sedangHapus}
-                  style={({ pressed }) => [
-                    styles.actionBtn,
-                    styles.actionDanger,
-                    pressed && styles.pressed,
-                    sedangHapus && styles.disabled,
-                  ]}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.hapusIkon, pressed && styles.pressed, sedangHapus && styles.disabled]}
                   accessibilityRole="button"
                   accessibilityLabel={`Hapus ${labelKelas(item)}`}
                 >
-                  <Ionicons name="trash-outline" size={14} color={colors.danger} />
-                  <Text style={[styles.actionText, { color: colors.danger }]}>
-                    {sedangHapus ? 'Menghapus...' : 'Hapus Kelas'}
-                  </Text>
+                  {sedangHapus ? (
+                    <ActivityIndicator size="small" color={colors.danger} />
+                  ) : (
+                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  )}
                 </Pressable>
               </View>
 
@@ -755,15 +801,23 @@ export default function MasterKelasScreen() {
   );
 }
 
+// Tambah Master Kelas hanya menawarkan kode kelompok (A1–F2). Kelas induk satu huruf (A–D) dibuat otomatis
+// saat import praktikan; kode lain tetap bisa diketik manual.
+const KODE_KELOMPOK = KODE_KELAS.filter((k) => k.length === 2);
+
+const JARAK_KARTU = 10;
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
-  content: { flexGrow: 1, paddingHorizontal: layout.screenPadding },
+  content: { paddingHorizontal: layout.screenPadding },
+  // Daftar mengisi sisa layar sampai di atas tab bar; isinya di-scroll di dalam (kepala tetap diam).
+  daftar: { flex: 1 },
   headerBlock: { gap: 12, marginBottom: 14 },
+  kepalaIsi: { paddingTop: 12 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   title: { ...text.screenTitle, fontSize: 22 },
   subtitle: { ...text.caption },
-  addBtn: { minHeight: 40, paddingHorizontal: 14 },
   warnBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -794,7 +848,27 @@ const styles = StyleSheet.create({
   },
   filterText: { fontSize: 12, fontFamily: font.semibold, color: colors.textSecondary },
   filterTextAktif: { fontFamily: font.bold, color: colors.primaryText },
-  separator: { height: 10 },
+  separator: { height: JARAK_KARTU },
+  grup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 15,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  grupBuka: { borderColor: colors.primary, backgroundColor: colors.tint },
+  grupHuruf: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
+  grupHurufTeks: { fontSize: 18, fontFamily: font.extraBold, color: colors.onPrimary },
   card: {
     backgroundColor: colors.card,
     borderRadius: radius.card,
@@ -816,7 +890,16 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   metaText: { fontSize: 12, fontFamily: font.medium, color: colors.textSecondary },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  hapusIkon: {
+    marginLeft: 'auto',
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+    backgroundColor: colors.dangerTint,
+  },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -829,7 +912,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   actionPrimary: { backgroundColor: colors.tint, borderColor: colors.tint },
-  actionDanger: { backgroundColor: colors.surface, borderColor: colors.border },
   actionText: { fontSize: 12, fontFamily: font.semibold },
   pesertaPanel: {
     marginTop: 4,
@@ -923,17 +1005,6 @@ const styles = StyleSheet.create({
   saranChipAktif: { backgroundColor: colors.tint, borderColor: colors.primary },
   saranChipText: { fontSize: 12, fontFamily: font.semibold, color: colors.textSecondary },
   saranChipTextAktif: { color: colors.primaryText },
-  kodeChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  kodeChipAktif: { borderColor: colors.primary, backgroundColor: colors.primary },
-  kodeChipText: { fontSize: 12, fontFamily: font.semibold, color: colors.text },
-  kodeChipTextAktif: { color: colors.onPrimary },
   helperText: { ...text.caption, lineHeight: 17 },
   errorText: { fontSize: 12, lineHeight: 18, fontFamily: font.medium, color: colors.danger },
   successText: { fontSize: 12, lineHeight: 18, fontFamily: font.semibold, color: colors.success },

@@ -14,7 +14,8 @@ import {
 
 export const KOLOM_ASPRAK = ['email', 'kelas'] as const;
 
-export type DataAsprak = { email: string; kelas: string };
+/** nama hanya untuk tampilan (dari daftar akun Asprak); yang dikirim ke server tetap email + kelas. */
+export type DataAsprak = { email: string; kelas: string; nama?: string };
 
 export type BarisAsprak = {
   id: string;

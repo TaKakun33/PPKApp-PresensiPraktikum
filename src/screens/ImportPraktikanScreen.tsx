@@ -53,9 +53,9 @@ import {
 
 type Filter = 'semua' | 'valid' | 'invalid' | 'tolak';
 
-/** "baris 12" untuk data dari Excel, "input manual" untuk data dari form tambah satu. */
+/** "data 12" untuk data dari Excel, "input manual" untuk data dari form tambah satu. */
 function labelBaris(b: BarisImport): string {
-  return b.nomorBaris > 0 ? `baris ${b.nomorBaris}` : 'input manual';
+  return b.nomorBaris > 0 ? `data ${b.nomorBaris}` : 'input manual';
 }
 
 function statusBaris(b: BarisImport): 'valid' | 'invalid' | 'tolak' {
@@ -78,6 +78,9 @@ export default function ImportPraktikanScreen() {
   const [progres, setProgres] = useState<{ selesai: number; total: number } | null>(null);
   const [hasil, setHasil] = useState<HasilProses | null>(null);
   const [errorKirim, setErrorKirim] = useState<string | null>(null);
+  // Daftar review dibatasi setinggi MAKS_KARTU_REVIEW kartu (diukur dari kartu pertama) dan footer melayang.
+  const [tinggiKartu, setTinggiKartu] = useState(0);
+  const [tinggiFooter, setTinggiFooter] = useState(0);
 
   useEffect(() => {
     const scope = profile?.praktikumIds ?? [];
@@ -215,7 +218,7 @@ export default function ImportPraktikanScreen() {
               emptyText="Belum ada mata kuliah. Buat kelas terlebih dahulu."
             />
           )}
-          <Text style={gaya.caption}>Praktikan ditempatkan ke kelas mata kuliah ini sesuai kolom kelas (A–E) di Excel.</Text>
+          <Text style={gaya.caption}>Praktikan masuk ke kelas induk sesuai kolom kelas di Excel (A–D). Pembagian ke kelompok lab A1/A2 dilakukan di menu Distribusi Praktikan.</Text>
         </Kartu>
 
         <Kartu>
@@ -255,32 +258,34 @@ export default function ImportPraktikanScreen() {
     return (
       <View style={styles.screen}>
         {header}
+        {/* Kepala tetap diam; hanya daftar di bawahnya yang di-scroll. */}
+        <View style={gaya.kepalaTetap}>
+          <View style={styles.headerList}>
+            <Kartu>
+              <Text style={gaya.judul}>Hasil import · {praktikum}</Text>
+              <View style={gaya.ringkasRow}>
+                <Angka label="Dikirim" nilai={hasil.total} />
+                <Angka label="Berhasil" nilai={hasil.success} warna={colors.success} />
+                <Angka label="Gagal" nilai={hasil.failed} warna={colors.danger} />
+              </View>
+              {hasil.failed > 0 ? (
+                <Text style={gaya.caption}>
+                  Lihat alasan tiap baris gagal di bawah. Perbaiki datanya bila perlu, lalu ulangi hanya baris
+                  tersebut.
+                </Text>
+              ) : null}
+            </Kartu>
+            {hasil.failed > 0 ? (
+              <PrimaryButton label={`Ulangi ${hasil.failed} Baris Gagal`} icon="refresh" onPress={ulangiYangGagal} />
+            ) : null}
+            <PrimaryButton label="Import File Lain" variant="secondary" onPress={ulangDariAwal} />
+          </View>
+        </View>
         <FlatList
+          style={gaya.flex}
           data={urut}
           keyExtractor={(r, i) => `${r.key}-${i}`}
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
-          ListHeaderComponent={
-            <View style={styles.headerList}>
-              <Kartu>
-                <Text style={gaya.judul}>Hasil import · {praktikum}</Text>
-                <View style={gaya.ringkasRow}>
-                  <Angka label="Dikirim" nilai={hasil.total} />
-                  <Angka label="Berhasil" nilai={hasil.success} warna={colors.success} />
-                  <Angka label="Gagal" nilai={hasil.failed} warna={colors.danger} />
-                </View>
-                {hasil.failed > 0 ? (
-                  <Text style={gaya.caption}>
-                    Lihat alasan tiap baris gagal di bawah. Perbaiki datanya bila perlu, lalu ulangi hanya baris
-                    tersebut.
-                  </Text>
-                ) : null}
-              </Kartu>
-              {hasil.failed > 0 ? (
-                <PrimaryButton label={`Ulangi ${hasil.failed} Baris Gagal`} icon="refresh" onPress={ulangiYangGagal} />
-              ) : null}
-              <PrimaryButton label="Import File Lain" variant="secondary" onPress={ulangDariAwal} />
-            </View>
-          }
           renderItem={({ item }) => {
             const d = dataPerNim.get(item.key);
             return (
@@ -298,65 +303,76 @@ export default function ImportPraktikanScreen() {
 
   // Langkah 2: review per baris
   const adaInvalid = (ringkasan?.invalid ?? 0) > 0;
+  const tinggiDaftar = tinggiKartu * MAKS_KARTU_REVIEW + JARAK_KARTU * (MAKS_KARTU_REVIEW - 1);
   return (
     <View style={styles.screen}>
       {header}
+      {/* Ringkasan & filter tetap diam; hanya daftar kartu data yang di-scroll (maks. 4 kartu terlihat). */}
+      <View style={[styles.content, styles.kepalaStatis]}>
+        <View style={styles.headerList}>
+          <Kartu>
+            <Text style={gaya.judul} numberOfLines={1}>
+              {namaFile}
+            </Text>
+            <Text style={gaya.caption}>Mata kuliah: {praktikum}</Text>
+            {ringkasan ? (
+              <View style={gaya.ringkasRow}>
+                <Angka label="Total" nilai={ringkasan.total} />
+                <Angka label="Valid" nilai={ringkasan.valid} warna={colors.success} />
+                <Angka label="Invalid" nilai={ringkasan.invalid} warna={colors.danger} />
+                <Angka label="Ditolak" nilai={ringkasan.ditolak} warna={colors.textSecondary} />
+              </View>
+            ) : null}
+            <View style={gaya.aksiRow}>
+              {adaInvalid ? (
+                <PrimaryButton label="Tolak semua invalid" size="sm" variant="secondary" onPress={tolakSemuaInvalid} />
+              ) : null}
+              <PrimaryButton label="Tambah satu" size="sm" variant="secondary" onPress={() => setDiubah('baru')} />
+              <PrimaryButton label="Mulai ulang" size="sm" variant="secondary" onPress={ulangDariAwal} />
+            </View>
+          </Kartu>
+          <View style={gaya.chipRow}>
+            {(['semua', 'valid', 'invalid', 'tolak'] as Filter[]).map((f) => (
+              <Chip
+                key={f}
+                label={f === 'semua' ? 'Semua' : f === 'valid' ? 'Valid' : f === 'invalid' ? 'Invalid' : 'Ditolak'}
+                aktif={filter === f}
+                onPress={() => setFilter(f)}
+              />
+            ))}
+          </View>
+          {errorKirim ? (
+            <Kartu error>
+              <Text style={gaya.teksError}>{errorKirim}</Text>
+            </Kartu>
+          ) : null}
+        </View>
+      </View>
       <FlatList
         data={barisTampil}
         keyExtractor={(b) => b.id}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
+        style={[styles.daftar, tinggiKartu > 0 && barisTampil.length > 0 ? { maxHeight: tinggiDaftar } : null]}
+        contentContainerStyle={styles.isiDaftar}
+        nestedScrollEnabled
         initialNumToRender={20}
-        ListHeaderComponent={
-          <View style={styles.headerList}>
-            <Kartu>
-              <Text style={gaya.judul} numberOfLines={1}>
-                {namaFile}
-              </Text>
-              <Text style={gaya.caption}>Mata kuliah: {praktikum}</Text>
-              {ringkasan ? (
-                <View style={gaya.ringkasRow}>
-                  <Angka label="Total" nilai={ringkasan.total} />
-                  <Angka label="Valid" nilai={ringkasan.valid} warna={colors.success} />
-                  <Angka label="Invalid" nilai={ringkasan.invalid} warna={colors.danger} />
-                  <Angka label="Ditolak" nilai={ringkasan.ditolak} warna={colors.textSecondary} />
-                </View>
-              ) : null}
-              <View style={gaya.aksiRow}>
-                {adaInvalid ? (
-                  <PrimaryButton label="Tolak semua invalid" size="sm" variant="secondary" onPress={tolakSemuaInvalid} />
-                ) : null}
-                <PrimaryButton label="Tambah satu" size="sm" variant="secondary" onPress={() => setDiubah('baru')} />
-                <PrimaryButton label="Mulai ulang" size="sm" variant="secondary" onPress={ulangDariAwal} />
-              </View>
-            </Kartu>
-            <View style={gaya.chipRow}>
-              {(['semua', 'valid', 'invalid', 'tolak'] as Filter[]).map((f) => (
-                <Chip
-                  key={f}
-                  label={f === 'semua' ? 'Semua' : f === 'valid' ? 'Valid' : f === 'invalid' ? 'Invalid' : 'Ditolak'}
-                  aktif={filter === f}
-                  onPress={() => setFilter(f)}
-                />
-              ))}
-            </View>
-            {errorKirim ? (
-              <Kartu error>
-                <Text style={gaya.teksError}>{errorKirim}</Text>
-              </Kartu>
-            ) : null}
-          </View>
-        }
         ListEmptyComponent={
           <Text style={gaya.caption}>
             {baris.length === 0 ? 'Belum ada praktikan. Tekan “Tambah satu”.' : 'Tidak ada baris pada filter ini.'}
           </Text>
         }
-        renderItem={({ item }) => (
-          <BarisReview baris={item} onUbah={() => setDiubah(item)} onKeputusan={(k) => setKeputusan(item.id, k)} />
+        renderItem={({ item, index }) => (
+          <View onLayout={index === 0 ? (e) => setTinggiKartu(e.nativeEvent.layout.height) : undefined}>
+            <BarisReview baris={item} onUbah={() => setDiubah(item)} onKeputusan={(k) => setKeputusan(item.id, k)} />
+          </View>
         )}
       />
+      {/* Ruang untuk footer melayang supaya kartu terakhir tidak tertutup tombol. */}
+      <View style={{ height: tinggiFooter }} />
 
-      <View style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}>
+      <View
+        style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}
+        onLayout={(e) => setTinggiFooter(e.nativeEvent.layout.height)}
+      >
         <PrimaryButton
           label={
             mengirim
@@ -516,9 +532,15 @@ function ModalUbah({
   );
 }
 
+const MAKS_KARTU_REVIEW = 4;
+const JARAK_KARTU = 10;
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { padding: layout.screenPadding, paddingTop: 8, gap: 10 },
   headerList: { gap: 12, marginBottom: 4 },
   lihat: { alignSelf: 'flex-end', marginTop: 6 },
+  kepalaStatis: { paddingBottom: 10 },
+  daftar: { flexGrow: 0, flexShrink: 1 },
+  isiDaftar: { paddingHorizontal: layout.screenPadding, paddingBottom: 10, gap: JARAK_KARTU },
 });

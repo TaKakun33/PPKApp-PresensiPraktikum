@@ -5,7 +5,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ConfirmModal from '../components/ConfirmModal';
@@ -77,6 +77,21 @@ export default function PindahAnggotaScreen() {
 
   const asal = kelas?.find((k) => k.id === asalId) ?? null;
   const tujuan = kelas?.find((k) => k.id === tujuanId) ?? null;
+  // Hanya kelompok lab (A1, A2, ...). Kelas induk A–D tidak ditampilkan: pembagian dari induk ke kelompok
+  // dilakukan lewat menu Distribusi Praktikan.
+  const kelasUrut = useMemo(
+    () =>
+      [...(kelas ?? [])].filter((k) => !/^[A-Z]$/.test((k.kode || k.namaKelas || '').trim().toUpperCase())).sort((a, b) => {
+        const ka = a.kode || a.namaKelas || '';
+        const kb = b.kode || b.namaKelas || '';
+        return ka.charAt(0).localeCompare(kb.charAt(0)) || ka.length - kb.length || ka.localeCompare(kb);
+      }),
+    [kelas],
+  );
+  const labelOpsi = (k: ClassDoc) =>
+    jenis === 'praktikan'
+      ? `${labelKelas(k)} · ${k.pesertaIds.length} praktikan`
+      : `${labelKelas(k)} · ${k.asistenIds.length}/${MAKS_ASISTEN_KELAS} Asprak`;
 
   // Anggota kelas asal dibaca lewat backend (Aslab tidak punya izin baca users/peserta di rules).
   const [errorAnggota, setErrorAnggota] = useState<string | null>(null);
@@ -171,25 +186,27 @@ export default function PindahAnggotaScreen() {
     return (
       <View style={styles.screen}>
         {header}
+        {/* Kepala tetap diam; hanya daftar di bawahnya yang di-scroll. */}
+        <View style={gaya.kepalaTetap}>
+          <View style={styles.headerList}>
+            <Kartu>
+              <Text style={gaya.judul}>
+                {labelKelas(asal)} → {labelKelas(tujuan)}
+              </Text>
+              <View style={gaya.ringkasRow}>
+                <Angka label="Dikirim" nilai={hasil.total} />
+                <Angka label="Berhasil" nilai={hasil.success} warna={colors.success} />
+                <Angka label="Gagal" nilai={hasil.failed} warna={colors.danger} />
+              </View>
+            </Kartu>
+            <PrimaryButton label="Pindahkan Lagi" variant="secondary" onPress={() => reset()} />
+          </View>
+        </View>
         <FlatList
+          style={gaya.flex}
           data={urut}
           keyExtractor={(r, i) => `${r.key}-${i}`}
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
-          ListHeaderComponent={
-            <View style={styles.headerList}>
-              <Kartu>
-                <Text style={gaya.judul}>
-                  {labelKelas(asal)} → {labelKelas(tujuan)}
-                </Text>
-                <View style={gaya.ringkasRow}>
-                  <Angka label="Dikirim" nilai={hasil.total} />
-                  <Angka label="Berhasil" nilai={hasil.success} warna={colors.success} />
-                  <Angka label="Gagal" nilai={hasil.failed} warna={colors.danger} />
-                </View>
-              </Kartu>
-              <PrimaryButton label="Pindahkan Lagi" variant="secondary" onPress={() => reset()} />
-            </View>
-          }
           renderItem={({ item }) => {
             const a = perUid.get(item.key);
             return <BarisHasil hasil={item} judul={a?.nama ?? item.key} sub={a?.sub} />;
@@ -204,167 +221,167 @@ export default function PindahAnggotaScreen() {
   return (
     <View style={styles.screen}>
       {header}
-      <FlatList
-        data={asal && tujuan ? (anggota ?? []) : []}
-        keyExtractor={(a) => a.uid}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 130 }]}
-        ListHeaderComponent={
-          <View style={styles.headerList}>
-            <Kartu>
-              <Text style={gaya.judul}>1. Mata kuliah & jenis anggota</Text>
-              {daftarPraktikum === null ? (
-                <ActivityIndicator color={colors.primaryText} />
-              ) : (
-                <SelectField
-                  label="Mata kuliah"
-                  value={praktikum}
-                  options={daftarPraktikum.map((p) => ({ value: p, label: p }))}
-                  onChange={(p) => {
-                    setPraktikum(p);
-                    setKelas(null);
-                    reset({ kelas: true });
-                  }}
-                  placeholder="Pilih mata kuliah"
-                  emptyText="Belum ada mata kuliah."
-                />
-              )}
-              <View style={gaya.chipRow}>
-                <Chip
-                  label="Praktikan"
-                  aktif={jenis === 'praktikan'}
-                  onPress={() => {
-                    setJenis('praktikan');
-                    reset();
-                  }}
-                />
-                <Chip
-                  label="Asprak"
-                  aktif={jenis === 'asprak'}
-                  onPress={() => {
-                    setJenis('asprak');
-                    reset();
-                  }}
-                />
-              </View>
-            </Kartu>
-
-            {praktikum ? (
-              <Kartu>
-                <Text style={gaya.judul}>2. Kelas asal & tujuan</Text>
-                {kelas === null ? (
-                  <ActivityIndicator color={colors.primaryText} />
-                ) : kelas.length < 2 ? (
-                  <Text style={gaya.teksError}>Butuh minimal dua kelas pada mata kuliah ini.</Text>
-                ) : (
-                  <>
-                    <Text style={gaya.label}>Asal</Text>
-                    <View style={gaya.chipRow}>
-                      {kelas.map((k) => (
-                        <Chip
-                          key={k.id}
-                          label={labelKelas(k)}
-                          aktif={asalId === k.id}
-                          onPress={() => {
-                            setAsalId(k.id);
-                            if (tujuanId === k.id) setTujuanId(null);
-                            reset();
-                          }}
-                        />
-                      ))}
-                    </View>
-                    <Text style={gaya.label}>Tujuan</Text>
-                    <View style={gaya.chipRow}>
-                      {kelas.map((k) => (
-                        <Chip
-                          key={k.id}
-                          label={labelKelas(k)}
-                          aktif={tujuanId === k.id}
-                          disabled={k.id === asalId}
-                          onPress={() => {
-                            setTujuanId(k.id);
-                                                  }}
-                        />
-                      ))}
-                    </View>
-                  </>
-                )}
-              </Kartu>
-            ) : null}
-
-            {asal && tujuan ? (
-              <Kartu>
-                <Text style={gaya.judul}>3. Pilih {namaJenis}</Text>
-                {anggota === null ? <ActivityIndicator color={colors.primaryText} /> : null}
-                {anggota && anggota.length > 0 ? (
-                  <View style={gaya.aksiRow}>
-                    <PrimaryButton
-                      label={dipilih.size === anggota.length ? 'Batal pilih semua' : 'Pilih semua'}
-                      size="sm"
-                      variant="secondary"
-                      onPress={() =>
-                        setDipilih(dipilih.size === anggota.length ? new Set() : new Set(anggota.map((a) => a.uid)))
-                      }
-                    />
-                  </View>
-                ) : null}
-                {anggota && anggota.length === 0 ? (
-                  <Text style={gaya.caption}>Kelas asal belum punya {namaJenis}.</Text>
-                ) : null}
-              </Kartu>
-            ) : null}
-
-            {dampak && asal && tujuan && dampak.total > 0 ? (
-              <Kartu error={dampak.melebihiKuota}>
-                <Text style={gaya.judul}>Ringkasan dampak</Text>
-                <Text style={gaya.caption}>
-                  {dampak.akanPindah} {namaJenis} dipindah dari {labelKelas(asal)} ke {labelKelas(tujuan)}.
-                </Text>
-                {dampak.sudahDiTujuan > 0 ? (
-                  <Text style={gaya.caption}>{dampak.sudahDiTujuan} sudah terdaftar di kelas tujuan dan akan dilewati.</Text>
-                ) : null}
-                {dampak.melebihiKuota ? (
-                  <Text style={gaya.teksError}>Kelas tujuan akan melebihi {MAKS_ASISTEN_KELAS} Asprak.</Text>
-                ) : null}
-                {dampak.asalTanpaAsprak ? (
-                  <Text style={gaya.teksError}>Kelas asal tidak akan punya Asprak setelah pemindahan.</Text>
-                ) : null}
-                <Text style={gaya.caption}>
-                  Jadwal sesi, data sesi, dan riwayat presensi tidak berubah.
-                  {jenis === 'praktikan' ? ' Praktikan akan melihat jadwal kelas tujuan.' : ''}
-                </Text>
-              </Kartu>
-            ) : null}
-
-            {errorKirim || errorAnggota ? (
-              <Kartu error>
-                <Text style={gaya.teksError}>{errorKirim ?? errorAnggota}</Text>
-              </Kartu>
-            ) : null}
-          </View>
-        }
-        renderItem={({ item }) => {
-          const aktif = dipilih.has(item.uid);
-          return (
-            <Pressable
-              onPress={() => togglePilih(item.uid)}
-              style={[gaya.baris, aktif && styles.barisDipilih]}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: aktif }}
-              accessibilityLabel={item.nama}
-            >
-              <Ionicons
-                name={aktif ? 'checkbox' : 'square-outline'}
-                size={22}
-                color={aktif ? colors.primary : colors.textSecondary}
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 130 }]}>
+        <View style={styles.headerList}>
+          <Kartu>
+            <Text style={gaya.judul}>1. Mata kuliah & jenis anggota</Text>
+            {daftarPraktikum === null ? (
+              <ActivityIndicator color={colors.primaryText} />
+            ) : (
+              <SelectField
+                label="Mata kuliah"
+                value={praktikum}
+                options={daftarPraktikum.map((p) => ({ value: p, label: p }))}
+                onChange={(p) => {
+                  setPraktikum(p);
+                  setKelas(null);
+                  reset({ kelas: true });
+                }}
+                placeholder="Pilih mata kuliah"
+                emptyText="Belum ada mata kuliah."
               />
-              <View style={gaya.flex}>
-                <Text style={gaya.nama}>{item.nama}</Text>
-                <Text style={gaya.caption}>{item.sub}</Text>
-              </View>
-            </Pressable>
-          );
-        }}
-      />
+            )}
+            <View style={gaya.chipRow}>
+              <Chip
+                label="Praktikan"
+                aktif={jenis === 'praktikan'}
+                onPress={() => {
+                  setJenis('praktikan');
+                  reset();
+                }}
+              />
+              <Chip
+                label="Asprak"
+                aktif={jenis === 'asprak'}
+                onPress={() => {
+                  setJenis('asprak');
+                  reset();
+                }}
+              />
+            </View>
+          </Kartu>
+
+          {praktikum ? (
+            <Kartu>
+              <Text style={gaya.judul}>2. Kelas asal & tujuan</Text>
+              {kelas === null ? (
+                <ActivityIndicator color={colors.primaryText} />
+              ) : kelasUrut.length < 2 ? (
+                <Text style={gaya.teksError}>Butuh minimal dua kelompok (mis. A1 & A2) pada mata kuliah ini.</Text>
+              ) : (
+                <>
+                  {/* Dropdown supaya tetap ringkas walau kelasnya banyak (A, A1, A2, ... F2). */}
+                  <SelectField
+                    label="Kelas asal"
+                    value={asalId}
+                    options={kelasUrut.map((k) => ({ value: k.id, label: labelOpsi(k) }))}
+                    onChange={(id) => {
+                      setAsalId(id);
+                      if (tujuanId === id) setTujuanId(null);
+                      reset();
+                    }}
+                    placeholder="Pilih kelas asal"
+                    maksTampil={10}
+                  />
+                  <SelectField
+                    label="Kelas tujuan"
+                    value={tujuanId}
+                    options={kelasUrut.filter((k) => k.id !== asalId).map((k) => ({ value: k.id, label: labelOpsi(k) }))}
+                    onChange={(id) => setTujuanId(id)}
+                    placeholder={asalId ? 'Pilih kelas tujuan' : 'Pilih kelas asal dulu'}
+                    disabled={!asalId}
+                    maksTampil={10}
+                  />
+                </>
+              )}
+            </Kartu>
+          ) : null}
+
+          {asal && tujuan ? (
+            <Kartu>
+              <Text style={gaya.judul}>3. Pilih {namaJenis}</Text>
+              {anggota === null ? <ActivityIndicator color={colors.primaryText} /> : null}
+              {anggota && anggota.length > 0 ? (
+                <View style={gaya.aksiRow}>
+                  <PrimaryButton
+                    label={dipilih.size === anggota.length ? 'Batal pilih semua' : 'Pilih semua'}
+                    size="sm"
+                    variant="secondary"
+                    onPress={() =>
+                      setDipilih(dipilih.size === anggota.length ? new Set() : new Set(anggota.map((a) => a.uid)))
+                    }
+                  />
+                </View>
+              ) : null}
+              {anggota && anggota.length === 0 ? (
+                <Text style={gaya.caption}>Kelas asal belum punya {namaJenis}.</Text>
+              ) : null}
+            </Kartu>
+          ) : null}
+
+          {dampak && asal && tujuan && dampak.total > 0 ? (
+            <Kartu error={dampak.melebihiKuota}>
+              <Text style={gaya.judul}>Ringkasan dampak</Text>
+              <Text style={gaya.caption}>
+                {dampak.akanPindah} {namaJenis} dipindah dari {labelKelas(asal)} ke {labelKelas(tujuan)}.
+              </Text>
+              {dampak.sudahDiTujuan > 0 ? (
+                <Text style={gaya.caption}>{dampak.sudahDiTujuan} sudah terdaftar di kelas tujuan dan akan dilewati.</Text>
+              ) : null}
+              {dampak.melebihiKuota ? (
+                <Text style={gaya.teksError}>Kelas tujuan akan melebihi {MAKS_ASISTEN_KELAS} Asprak.</Text>
+              ) : null}
+              {dampak.asalTanpaAsprak ? (
+                <Text style={gaya.teksError}>Kelas asal tidak akan punya Asprak setelah pemindahan.</Text>
+              ) : null}
+              <Text style={gaya.caption}>
+                Jadwal sesi, data sesi, dan riwayat presensi tidak berubah.
+                {jenis === 'praktikan' ? ' Praktikan akan melihat jadwal kelas tujuan.' : ''}
+              </Text>
+            </Kartu>
+          ) : null}
+
+          {errorKirim || errorAnggota ? (
+            <Kartu error>
+              <Text style={gaya.teksError}>{errorKirim ?? errorAnggota}</Text>
+            </Kartu>
+          ) : null}
+
+          {asal && tujuan && anggota && anggota.length > 0 ? (
+            <Kartu>
+              <Text style={gaya.judul}>
+                Pilih {namaJenis} ({dipilih.size}/{anggota.length})
+              </Text>
+              {/* Daftar anggota di-scroll di dalam kotak ini supaya kontrol di atas tetap terlihat. */}
+              <ScrollView style={styles.kotakAnggota} contentContainerStyle={styles.isiAnggota} nestedScrollEnabled>
+                {anggota.map((item) => {
+                  const aktif = dipilih.has(item.uid);
+                  return (
+                    <Pressable
+                      key={item.uid}
+                      onPress={() => togglePilih(item.uid)}
+                      style={[gaya.baris, aktif && styles.barisDipilih]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: aktif }}
+                      accessibilityLabel={item.nama}
+                    >
+                      <Ionicons
+                        name={aktif ? 'checkbox' : 'square-outline'}
+                        size={22}
+                        color={aktif ? colors.primary : colors.textSecondary}
+                      />
+                      <View style={gaya.flex}>
+                        <Text style={gaya.nama}>{item.nama}</Text>
+                        <Text style={gaya.caption}>{item.sub}</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </Kartu>
+          ) : null}
+        </View>
+      </ScrollView>
 
       <View style={[gaya.footer, { paddingBottom: insets.bottom + 12 }]}>
         <PrimaryButton
@@ -396,4 +413,6 @@ const styles = StyleSheet.create({
   content: { padding: layout.screenPadding, paddingTop: 8, gap: 10 },
   headerList: { gap: 12, marginBottom: 4 },
   barisDipilih: { borderColor: colors.primary },
+  kotakAnggota: { maxHeight: 380 },
+  isiAnggota: { gap: 8 },
 });

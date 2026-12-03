@@ -32,7 +32,7 @@ export type KeputusanBaris = 'terima' | 'tolak';
 
 export type BarisImport = {
   id: string; // stabil selama review, dipakai sebagai key list
-  nomorBaris: number; // nomor baris di Excel (header = baris 1)
+  nomorBaris: number; // nomor urut data (data pertama di bawah header = 1; 0 = input manual)
   data: DataBaris;
   keputusan: KeputusanBaris;
   masalah: string[]; // kosong = valid
@@ -149,9 +149,10 @@ export function bacaTabel(sheet: string[][], kolomWajib: readonly string[]): Bar
     throw new ExcelError(`Kolom wajib tidak ditemukan: ${hilang.join(', ')}. Gunakan template dari aplikasi.`);
   }
   const hasil: BarisMentah[] = [];
-  sheet.slice(idxHeader + 1).forEach((r, i) => {
+  sheet.slice(idxHeader + 1).forEach((r) => {
     if (!r.some((v) => v.trim() !== '')) return; // lewati baris kosong
-    hasil.push({ nomorBaris: idxHeader + i + 2, sel: (k) => r[header.indexOf(k)] ?? '' });
+    // Nomor urut data mulai dari 1 (bukan nomor baris Excel yang dimulai dari 2 karena ada header).
+    hasil.push({ nomorBaris: hasil.length + 1, sel: (k) => r[header.indexOf(k)] ?? '' });
   });
   if (hasil.length === 0) throw new ExcelError('Tidak ada baris data di bawah header.');
   if (hasil.length > MAKS_BARIS) {

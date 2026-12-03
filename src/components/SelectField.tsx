@@ -23,6 +23,11 @@ type Props<T extends string | number> = {
   disabled?: boolean;
   /** Ditampilkan di dalam modal jika tidak ada pilihan. */
   emptyText?: string;
+  /** Opsional: tinggi daftar dibatasi sebanyak N pilihan, sisanya di-scroll. Tanpa ini perilaku lama. */
+  maksTampil?: number;
+  /** Opsional: sembunyikan label di atas kotak (layar memakai labelnya sendiri). `label` tetap dipakai
+   *  sebagai judul daftar pilihan & label aksesibilitas. */
+  tanpaLabel?: boolean;
 };
 
 export default function SelectField<T extends string | number>({
@@ -33,13 +38,18 @@ export default function SelectField<T extends string | number>({
   placeholder = 'Pilih',
   disabled,
   emptyText = 'Tidak ada pilihan.',
+  maksTampil,
+  tanpaLabel,
 }: Props<T>) {
   const [open, setOpen] = useState(false);
+  // Tinggi satu pilihan (diukur dari pilihan pertama) untuk batas `maksTampil`.
+  const [tinggiOpsi, setTinggiOpsi] = useState(0);
+  const batasTinggi = maksTampil && tinggiOpsi > 0 ? { maxHeight: tinggiOpsi * maksTampil } : null;
   const terpilih = options.find((o) => o.value === value);
 
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      {tanpaLabel ? null : <Text style={styles.label}>{label}</Text>}
       <Pressable
         style={({ pressed }) => [styles.input, pressed && styles.pressed, disabled && styles.disabled]}
         onPress={() => setOpen(true)}
@@ -66,13 +76,18 @@ export default function SelectField<T extends string | number>({
           <Pressable style={styles.backdropPress} onPress={() => setOpen(false)} accessibilityLabel="Tutup pilihan" />
           <View style={styles.card}>
             <Text style={styles.title}>{label}</Text>
-            <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              style={[styles.list, batasTinggi]}
+              showsVerticalScrollIndicator={!!maksTampil}
+              persistentScrollbar={!!maksTampil}
+            >
               {options.length === 0 ? <Text style={styles.empty}>{emptyText}</Text> : null}
-              {options.map((o) => {
+              {options.map((o, i) => {
                 const aktif = o.value === value;
                 return (
                   <Pressable
                     key={String(o.value)}
+                    onLayout={i === 0 && maksTampil ? (e) => setTinggiOpsi(e.nativeEvent.layout.height) : undefined}
                     style={({ pressed }) => [
                       styles.option,
                       aktif && styles.optionActive,

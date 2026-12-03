@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { colors, font, radius, text } from '../../constants/theme';
+import { colors, font, layout, radius, text } from '../../constants/theme';
 import type { HasilBaris } from '../../services/labDistributionService';
 
 export function Angka({ label, nilai, warna }: { label: string; nilai: number; warna?: string }) {
@@ -128,6 +128,8 @@ export function Kartu({ children, error }: { children: ReactNode; error?: boolea
 /** Gaya bersama yang juga dipakai langsung oleh layar distribusi. */
 export const gaya = StyleSheet.create({
   flex: { flex: 1 },
+  // Kepala layar daftar panjang: tetap diam di atas, daftar di bawahnya yang di-scroll.
+  kepalaTetap: { paddingHorizontal: layout.screenPadding, paddingTop: 8, paddingBottom: 6 },
   card: {
     gap: 10,
     padding: 16,

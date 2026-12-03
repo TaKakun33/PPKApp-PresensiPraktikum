@@ -1,10 +1,10 @@
-// SRS-40 & SRS-41 — Menu Distribusi (Programmer 2). Tiga pintu masuk TERPISAH sesuai dokumen Sprint 4:
-// import akun praktikan, distribusi Asprak (akun yang sudah ada), dan pemindahan anggota antar kelas.
+// SRS-40 & SRS-41 — Menu Distribusi (Programmer 2). Pintu masuk TERPISAH: import akun praktikan (ke kelas
+// induk A–D), distribusi praktikan ke kelompok lab (A1/A2, ...), distribusi Asprak, dan pindah anggota.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, type Href } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import ScreenHeader from '../components/ScreenHeader';
 import { gaya } from '../components/distribusi/DistribusiUI';
 import { colors, layout, text } from '../constants/theme';
 
@@ -16,10 +16,22 @@ const MENU: { href: Href; icon: keyof typeof Ionicons.glyphMap; judul: string; i
     isi: 'Buat akun praktikan dari Excel (nama, NIM, email, password, kelas) lalu tempatkan ke kelasnya.',
   },
   {
+    href: '/distribusi/kelompok',
+    icon: 'shuffle-outline',
+    judul: 'Distribusi Praktikan',
+    isi: 'Acak praktikan kelas induk (A–D) lalu bagi rata ke kelompok lab A1/A2, B1/B2, dan seterusnya.',
+  },
+  {
+    href: '/distribusi/papan-asprak',
+    icon: 'grid-outline',
+    judul: 'Papan Asprak',
+    isi: 'Lihat semua kelompok sekaligus lalu pasang, ganti, pindah, atau lepas Asprak di tiap kelompok.',
+  },
+  {
     href: '/distribusi/asprak',
     icon: 'id-card-outline',
-    judul: 'Distribusi Asprak',
-    isi: 'Tempatkan akun Asprak yang sudah terdaftar ke kelas, lewat Excel atau satu per satu.',
+    judul: 'Distribusi Asprak (Excel)',
+    isi: 'Tempatkan banyak Asprak sekaligus lewat Excel (email, kelas) atau satu per satu.',
   },
   {
     href: '/distribusi/pindah',
@@ -30,19 +42,14 @@ const MENU: { href: Href; icon: keyof typeof Ionicons.glyphMap; judul: string; i
 ];
 
 export default function LabDistributionScreen() {
-  const insets = useSafeAreaInsets();
   return (
-    // Tab Aslab: judul di dalam konten (sama dengan tab Dashboard & Lab); ruang bawah untuk tab bar mengambang.
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16, paddingBottom: layout.tabBarSpace }]}
-    >
-      <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header">
-          Distribusi
-        </Text>
+    <View style={styles.screen}>
+      <ScreenHeader title="Distribusi" />
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[styles.content, { paddingTop: 16, paddingBottom: layout.tabBarSpace }]}
+      >
         <Text style={styles.subtitle}>Kelola praktikan dan Asprak di setiap kelas praktikum.</Text>
-      </View>
       {MENU.map((m) => (
         <Pressable
           key={m.judul}
@@ -61,7 +68,8 @@ export default function LabDistributionScreen() {
           <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
         </Pressable>
       ))}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -70,7 +78,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: layout.screenPadding, gap: 12 },
   header: { gap: 6, marginBottom: 4 },
   title: { ...text.screenTitle, fontSize: 22 },
-  subtitle: { ...text.body, lineHeight: 20 },
+  subtitle: { ...text.caption },
   menu: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   ikon: {
     width: 44,

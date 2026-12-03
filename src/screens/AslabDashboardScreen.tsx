@@ -1,7 +1,7 @@
 // Dashboard khusus Aslab (SRS-42): memantau lab dalam cakupan, jumlah praktikan,
 // status praktikum per lab, lokasi & waktu, sesi berjalan/berikutnya, riwayat, dan ringkasan denda.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Redirect } from 'expo-router';
+import { Redirect, router, type Href } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,12 +9,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
+import Segmen from '../components/Segmen';
 import StatusBadge from '../components/StatusBadge';
 import { colors, font, layout, radius, status as statusTokens, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import LogoutButton from '../navigation/LogoutButton';
 import NotificationButton from '../navigation/NotificationButton';
+import { TINGGI_ISI_HEADER } from '../components/ScreenHeader';
 import ProfileButton from '../navigation/ProfileButton';
+import { namaRingkas } from '../utils/namaRingkas';
 import TemaButton from '../navigation/TemaButton';
 import {
   buildAslabDashboardData,
@@ -25,6 +28,7 @@ import {
   type LabStatusItem,
 } from '../services/aslabDashboardService';
 import type { LateFeeInvoice } from '../services/lateFeeService';
+import { slugPraktikum } from '../services/classService';
 import { labelTanggal, labelWaktu } from '../services/sessionService';
 
 const FILTER_OPTIONS: { key: FilterWaktuDashboard; label: string }[] = [
@@ -121,6 +125,85 @@ function SessionRowCard({
   );
 }
 
+/** Jumlah item yang tampil sebelum "Lihat semua" supaya dashboard tidak memanjang. */
+/** Bagian dashboard yang ditampilkan (dipilih lewat Segmen). */
+type BagianDashboard = 'sesi' | 'denda' | 'lab' | 'riwayat';
+
+const BATAS_RINGKAS = 3;
+
+/** Lab utama yang selalu tampil di dashboard (kode lab), sesuai urutan ini. */
+const LAB_PRIORITAS = ['B', 'C', 'D', 'AP'];
+
+function TombolLihat({ buka, total, onPress }: { buka: boolean; total: number; onPress: () => void }) {
+  if (total <= BATAS_RINGKAS) return null;
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.lihatBtn, pressed && styles.pressed]}
+      accessibilityRole="button"
+    >
+      <Text style={styles.lihatText}>{buka ? 'Tampilkan lebih sedikit' : `Lihat semua (${total})`}</Text>
+      <Ionicons name={buka ? 'chevron-up' : 'chevron-down'} size={14} color={colors.primaryText} />
+    </Pressable>
+  );
+}
+
+/** Baris lab ringkas; ketuk untuk membuka detail (lokasi, sesi aktif/berikutnya, statistik). */
+function LabRow({ item, buka, onToggle }: { item: LabStatusItem; buka: boolean; onToggle: () => void }) {
+  const badge = LAB_STATUS_STYLE[item.statusPraktikum];
+  return (
+    <View>
+      <Pressable
+        onPress={onToggle}
+        style={({ pressed }) => [styles.labRow, buka && styles.labRowBuka, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: buka }}
+        accessibilityLabel={`${item.lab.nama}, ${badge.label}, ${item.jumlahSesiPeriode} sesi`}
+      >
+        <View style={styles.labTitleWrap}>
+          <Text style={styles.labName} numberOfLines={1}>
+            {item.lab.nama}
+          </Text>
+          <Text style={styles.labMeta} numberOfLines={1}>
+            {item.jumlahPraktikan} praktikan · {item.jumlahSesiPeriode} sesi
+          </Text>
+        </View>
+        <View style={[styles.labStatusBadge, { backgroundColor: badge.bg }]}>
+          <Text style={[styles.labStatusText, { color: badge.text }]}>{badge.label}</Text>
+        </View>
+        <Ionicons name={buka ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
+      </Pressable>
+      {buka ? <LabCard item={item} /> : null}
+    </View>
+  );
+}
+
+type TindakLanjut = { key: string; icon: keyof typeof Ionicons.glyphMap; teks: string; href: Href };
+
+function KartuTindakLanjut({ items }: { items: TindakLanjut[] }) {
+  if (items.length === 0) return null;
+  return (
+    <View style={styles.tindakCard}>
+      <View style={styles.tindakKepala}>
+        <Ionicons name="alert-circle" size={18} color={colors.warning} />
+        <Text style={styles.sectionTitle}>Perlu Ditindaklanjuti</Text>
+      </View>
+      {items.map((t) => (
+        <Pressable
+          key={t.key}
+          onPress={() => router.push(t.href)}
+          style={({ pressed }) => [styles.tindakRow, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Ionicons name={t.icon} size={16} color={colors.secondaryText} />
+          <Text style={styles.tindakText}>{t.teks}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function LabCard({ item }: { item: LabStatusItem }) {
   const badge = LAB_STATUS_STYLE[item.statusPraktikum];
   const lokasiTeks = item.lab.koordinat
@@ -191,6 +274,13 @@ export default function AslabDashboardScreen() {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [sekarangMs, setSekarangMs] = useState(() => Date.now());
+  // Bagian yang dibuka penuh oleh pengguna (default ringkas).
+  const [bukaBerikutnya, setBukaBerikutnya] = useState(false);
+  const [bukaRiwayat, setBukaRiwayat] = useState(false);
+  const [bukaDenda, setBukaDenda] = useState(false);
+  const [labTerbuka, setLabTerbuka] = useState<string | null>(null);
+  const [bukaLab, setBukaLab] = useState(false);
+  const [bagian, setBagian] = useState<BagianDashboard>('sesi');
 
   useEffect(() => {
     const timer = setInterval(() => setSekarangMs(Date.now()), 30000);
@@ -222,6 +312,68 @@ export default function AslabDashboardScreen() {
       sekarangMs,
     });
   }, [profile, raw, filter, sekarangMs]);
+
+  // "Perlu Ditindaklanjuti": kelas induk (A–D) yang masih berisi praktikan dan kelompok tanpa Asprak.
+  const tindakLanjut = useMemo<TindakLanjut[]>(() => {
+    if (!raw) return [];
+    const scope = profile?.praktikumIds ?? [];
+    const kelas = raw.classes.filter(
+      (c) => scope.length === 0 || scope.includes('*') || scope.includes(c.praktikumId || slugPraktikum(c.praktikum)),
+    );
+    const kode = (c: (typeof kelas)[number]) => (c.kode || c.namaKelas || '').trim().toUpperCase();
+    const induk = kelas.filter((c) => /^[A-Z]$/.test(kode(c)) && c.pesertaIds.length > 0);
+    const kelompok = kelas.filter((c) => /^[A-Z][0-9]$/.test(kode(c)));
+    const tanpaAsprak = kelompok.filter((c) => c.asistenIds.length === 0);
+    const hasil: TindakLanjut[] = [];
+    // Satu baris per mata kuliah supaya kelas A–D milik matkul berbeda tidak tercampur.
+    const perMatkul = <T extends (typeof kelas)[number]>(list: T[]) => {
+      const m = new Map<string, T[]>();
+      list.forEach((c) => m.set(c.praktikum, [...(m.get(c.praktikum) ?? []), c]));
+      return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'id'));
+    };
+    // Maks. 2 baris (satu per jenis masalah); rincian per mata kuliah supaya A–D milik matkul berbeda tidak tercampur.
+    const singkat = (nama: string) => nama.replace(/^Praktikum\s+/i, '');
+    const indukPerMatkul = perMatkul(induk);
+    if (indukPerMatkul.length > 0) {
+      const total = induk.reduce((n, c) => n + c.pesertaIds.length, 0);
+      const rincian = indukPerMatkul
+        .map(([m, list]) => `${singkat(m)} ${list.reduce((n, c) => n + c.pesertaIds.length, 0)}`)
+        .join(' · ');
+      hasil.push({
+        key: 'induk',
+        icon: 'shuffle-outline',
+        teks: `${total} praktikan belum dibagi ke kelompok (${rincian})`,
+        href: '/distribusi/kelompok',
+      });
+    }
+    const asprakPerMatkul = perMatkul(tanpaAsprak);
+    if (asprakPerMatkul.length > 0) {
+      const rincian = asprakPerMatkul
+        .map(([m, list]) => `${singkat(m)} ${list.length}/${kelompok.filter((c) => c.praktikum === m).length}`)
+        .join(' · ');
+      hasil.push({
+        key: 'asprak',
+        icon: 'id-card-outline',
+        teks: `${tanpaAsprak.length} kelompok belum punya Asprak (${rincian})`,
+        href: '/distribusi/papan-asprak',
+      });
+    }
+    return hasil;
+  }, [raw, profile?.praktikumIds]);
+
+  // Lab prioritas (selalu tampil, urut B, C, D, AP). Lab lain hanya tampil bila sedang berlangsung/terjadwal;
+  // sisanya disembunyikan di balik "Lihat lab lainnya".
+  const labUrut = useMemo(() => {
+    const semuaLab = dashboard?.statusPerLab ?? [];
+    const kunci = (l: LabStatusItem) => (l.lab.kode || '').trim().toUpperCase();
+    const urutan = (l: LabStatusItem) => {
+      const i = LAB_PRIORITAS.indexOf(kunci(l));
+      return i < 0 ? LAB_PRIORITAS.length : i;
+    };
+    const semua = [...semuaLab].sort((a, b) => urutan(a) - urutan(b) || a.lab.nama.localeCompare(b.lab.nama, 'id'));
+    const utama = semua.filter((l) => LAB_PRIORITAS.includes(kunci(l)) || l.statusPraktikum !== 'kosong');
+    return { semua, utama, lainnya: semua.length - utama.length };
+  }, [dashboard?.statusPerLab]);
 
   if (!profile) return <Redirect href="/" />;
 
@@ -262,232 +414,312 @@ export default function AslabDashboardScreen() {
       : `${labelTanggal(dashboard.rentang.dari)} – ${labelTanggal(dashboard.rentang.sampai)}`;
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.profileRow}>
-        <ProfileButton size={46} />
-        <View style={styles.profileText}>
-          <Text style={styles.greeting} numberOfLines={1}>
-            {sapaan()} · Aslab
+    <View style={styles.container}>
+      {/* Header profil tetap diam dengan latar kartu, seragam dengan header tab lain. */}
+      <View style={[styles.headerBand, { paddingTop: insets.top + 10 }]}>
+        <View style={styles.profileRow}>
+          <ProfileButton size={40} />
+          <View style={styles.profileText}>
+            <Text style={styles.greeting} numberOfLines={1}>
+              {sapaan()} · Aslab
+            </Text>
+            <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+            {namaRingkas(profile.nama)}
           </Text>
-          <Text style={styles.name} numberOfLines={2}>
-            {profile.nama}
-          </Text>
+          </View>
+          {/* Kelompok aksi sama persis dengan ScreenHeader (jarak 10) supaya posisi ikon identik di semua tab. */}
+          <View style={styles.headerAksi}>
+            <NotificationButton />
+            <TemaButton />
+            <LogoutButton />
+          </View>
         </View>
-        <NotificationButton />
-        <TemaButton />
-        <LogoutButton />
       </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[styles.content, { paddingTop: 16, paddingBottom: layout.tabBarSpace }]}
+        showsVerticalScrollIndicator={false}
+      >
 
-      <View style={styles.filterWrap}>
-        {FILTER_OPTIONS.map((opt) => {
-          const active = filter === opt.key;
-          return (
-            <Pressable
-              key={opt.key}
-              onPress={() => setFilter(opt.key)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`Filter ${opt.label}`}
-              style={({ pressed }) => [
-                styles.filterButton,
-                active && styles.filterButtonActive,
-                pressed && styles.pressed,
+        <View style={styles.hero}>
+          <View style={styles.heroCircleLarge} />
+          <View style={styles.heroCircleSmall} />
+          <Text style={styles.heroOverline}>RINGKASAN CAKUPAN LAB</Text>
+          <View style={styles.heroMetricsRow}>
+            <View style={styles.heroMetricItem}>
+              <Text style={styles.heroMetricValue}>{dashboard.jumlahLab}</Text>
+              <Text style={styles.heroMetricLabel}>Lab Dikelola</Text>
+            </View>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroMetricItem}>
+              <Text style={styles.heroMetricValue}>{dashboard.jumlahPraktikan}</Text>
+              <Text style={styles.heroMetricLabel}>Praktikan</Text>
+            </View>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroMetricItem}>
+              <Text style={styles.heroMetricValue}>{dashboard.sesiBerjalan.length}</Text>
+              <Text style={styles.heroMetricLabel}>Sesi Aktif</Text>
+            </View>
+          </View>
+        </View>
+
+        <KartuTindakLanjut items={tindakLanjut} />
+
+        {dashboard.jumlahLab === 0 ? (
+          <View style={styles.emptyCard}>
+            <EmptyState
+              icon="business-outline"
+              title={
+                dashboard.cakupanTerkonfigurasi
+                  ? 'Tidak ada lab di cakupan akun ini'
+                  : 'Cakupan lab Aslab belum diatur'
+              }
+              message="Belum ada data lab yang ditugaskan ke akun Aslab ini. Data akan tampil otomatis setelah penugasan lab tersedia."
+            />
+          </View>
+        ) : (
+          <>
+            {/* Pilih satu bagian saja supaya dashboard tidak memanjang; ringkasan & tindak lanjut tetap di atas. */}
+            <Segmen
+              opsi={[
+                {
+                  key: 'sesi',
+                  label: 'Sesi',
+                  sub: String(dashboard.sesiBerjalan.length + dashboard.sesiBerikutnya.length),
+                },
+                { key: 'denda', label: 'Denda', sub: String(dashboard.ringkasanDenda.totalKejadian) },
+                { key: 'lab', label: 'Lab', sub: String(dashboard.statusPerLab.length) },
+                { key: 'riwayat', label: 'Riwayat', sub: String(dashboard.riwayatKegiatan.length) },
               ]}
-            >
-              <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                {opt.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={styles.rangeCaption}>
-        Periode {dashboard.rentang.label}: {labelRentang}
-      </Text>
+              aktif={bagian}
+              onPilih={(k) => setBagian(k as BagianDashboard)}
+            />
 
-      <View style={styles.hero}>
-        <View style={styles.heroCircleLarge} />
-        <View style={styles.heroCircleSmall} />
-        <Text style={styles.heroOverline}>RINGKASAN CAKUPAN LAB</Text>
-        <View style={styles.heroMetricsRow}>
-          <View style={styles.heroMetricItem}>
-            <Text style={styles.heroMetricValue}>{dashboard.jumlahLab}</Text>
-            <Text style={styles.heroMetricLabel}>Lab Dikelola</Text>
-          </View>
-          <View style={styles.heroDivider} />
-          <View style={styles.heroMetricItem}>
-            <Text style={styles.heroMetricValue}>{dashboard.jumlahPraktikan}</Text>
-            <Text style={styles.heroMetricLabel}>Praktikan</Text>
-          </View>
-          <View style={styles.heroDivider} />
-          <View style={styles.heroMetricItem}>
-            <Text style={styles.heroMetricValue}>{dashboard.sesiBerjalan.length}</Text>
-            <Text style={styles.heroMetricLabel}>Sesi Aktif</Text>
-          </View>
-        </View>
-      </View>
-
-      {dashboard.jumlahLab === 0 ? (
-        <View style={styles.emptyCard}>
-          <EmptyState
-            icon="business-outline"
-            title={
-              dashboard.cakupanTerkonfigurasi
-                ? 'Tidak ada lab di cakupan akun ini'
-                : 'Cakupan lab Aslab belum diatur'
-            }
-            message="Belum ada data lab yang ditugaskan ke akun Aslab ini. Data akan tampil otomatis setelah penugasan lab tersedia."
-          />
-        </View>
-      ) : (
-        <>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Ringkasan Denda</Text>
-            <Text style={styles.sectionCount}>{dashboard.ringkasanDenda.totalKejadian} kejadian</Text>
-          </View>
-
-          <View style={styles.fineCard}>
-            <View style={styles.fineTopRow}>
-              <View>
-                <Text style={styles.fineCaption}>Total Denda ({dashboard.rentang.label})</Text>
-                <Text style={styles.fineTotalValue}>
-                  {formatRupiah(dashboard.ringkasanDenda.totalNominal)}
-                </Text>
+            {/* Filter periode berlaku untuk bagian yang sedang dipilih (sesi berjalan selalu "sekarang"). */}
+            <View style={styles.filterWrap}>
+              {FILTER_OPTIONS.map((opt) => {
+                const active = filter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setFilter(opt.key)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Filter ${opt.label}`}
+                    style={({ pressed }) => [
+                      styles.filterButton,
+                      active && styles.filterButtonActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.rangeCaption}>
+              Periode {dashboard.rentang.label}: {labelRentang}
+            </Text>
+            {bagian === 'sesi' ? (
+              <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Sesi Sedang Berjalan</Text>
+                <Text style={styles.sectionCount}>{dashboard.sesiBerjalan.length}</Text>
               </View>
-              <View style={styles.fineIconWrap}>
-                <Ionicons name="receipt-outline" size={20} color={colors.secondaryText} />
+              {dashboard.sesiBerjalan.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyBoxText}>
+                    Tidak ada sesi praktikum yang sedang berlangsung pada periode ini.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.listGap}>
+                  {dashboard.sesiBerjalan.map((item) => (
+                    <SessionRowCard key={item.session.id} item={item} badgeMode="session" />
+                  ))}
+                </View>
+              )}
+
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Sesi Berikutnya</Text>
+                <Text style={styles.sectionCount}>{dashboard.sesiBerikutnya.length}</Text>
               </View>
-            </View>
-
-            <View style={styles.fineGrid}>
-              <View style={styles.fineStatBox}>
-                <Text style={styles.fineStatLabel}>Belum Lunas</Text>
-                <Text style={[styles.fineStatValue, { color: colors.danger }]}>
-                  {formatRupiah(dashboard.ringkasanDenda.belumLunasNominal)}
-                </Text>
-                <Text style={styles.fineStatSub}>
-                  {dashboard.ringkasanDenda.belumLunasCount} tagihan
-                </Text>
+              {dashboard.sesiBerikutnya.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyBoxText}>
+                    Tidak ada jadwal sesi berikutnya pada periode {dashboard.rentang.label.toLowerCase()}.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.listGap}>
+                  {(bukaBerikutnya ? dashboard.sesiBerikutnya : dashboard.sesiBerikutnya.slice(0, BATAS_RINGKAS)).map(
+                    (item) => (
+                      <SessionRowCard key={item.session.id} item={item} badgeMode="session" />
+                    ),
+                  )}
+                  <TombolLihat
+                    buka={bukaBerikutnya}
+                    total={dashboard.sesiBerikutnya.length}
+                    onPress={() => setBukaBerikutnya((v) => !v)}
+                  />
+                </View>
+              )}
+              </>
+            ) : null}
+            {bagian === 'denda' ? (
+              <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Ringkasan Denda</Text>
+                <Text style={styles.sectionCount}>{dashboard.ringkasanDenda.totalKejadian} kejadian</Text>
               </View>
-              <View style={styles.fineStatBox}>
-                <Text style={styles.fineStatLabel}>Lunas</Text>
-                <Text style={[styles.fineStatValue, { color: colors.success }]}>
-                  {formatRupiah(dashboard.ringkasanDenda.lunasNominal)}
-                </Text>
-                <Text style={styles.fineStatSub}>{dashboard.ringkasanDenda.lunasCount} tagihan</Text>
+
+              <View style={styles.fineCard}>
+                <View style={styles.fineTopRow}>
+                  <View>
+                    <Text style={styles.fineCaption}>Total Denda ({dashboard.rentang.label})</Text>
+                    <Text style={styles.fineTotalValue}>
+                      {formatRupiah(dashboard.ringkasanDenda.totalNominal)}
+                    </Text>
+                  </View>
+                  <View style={styles.fineIconWrap}>
+                    <Ionicons name="receipt-outline" size={20} color={colors.secondaryText} />
+                  </View>
+                </View>
+
+                <View style={styles.fineGrid}>
+                  <View style={styles.fineStatBox}>
+                    <Text style={styles.fineStatLabel}>Belum Lunas</Text>
+                    <Text style={[styles.fineStatValue, { color: colors.danger }]}>
+                      {formatRupiah(dashboard.ringkasanDenda.belumLunasNominal)}
+                    </Text>
+                    <Text style={styles.fineStatSub}>
+                      {dashboard.ringkasanDenda.belumLunasCount} tagihan
+                    </Text>
+                  </View>
+                  <View style={styles.fineStatBox}>
+                    <Text style={styles.fineStatLabel}>Lunas</Text>
+                    <Text style={[styles.fineStatValue, { color: colors.success }]}>
+                      {formatRupiah(dashboard.ringkasanDenda.lunasNominal)}
+                    </Text>
+                    <Text style={styles.fineStatSub}>{dashboard.ringkasanDenda.lunasCount} tagihan</Text>
+                  </View>
+                </View>
+
+                {dashboard.ringkasanDenda.aksesTerbatas ? (
+                  <Text style={styles.fineHint}>
+                    Koleksi tagihan denda belum dapat diakses pada aturan keamanan saat ini.
+                  </Text>
+                ) : dashboard.ringkasanDenda.daftarTerbaru.length === 0 ? (
+                  <Text style={styles.fineHint}>
+                    Belum ada denda keterlambatan pada periode {dashboard.rentang.label.toLowerCase()}.
+                  </Text>
+                ) : !bukaDenda ? (
+                  <Pressable
+                    onPress={() => setBukaDenda(true)}
+                    style={({ pressed }) => [styles.lihatBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.lihatText}>
+                      Lihat tagihan terbaru ({Math.min(5, dashboard.ringkasanDenda.daftarTerbaru.length)})
+                    </Text>
+                    <Ionicons name="chevron-down" size={14} color={colors.primaryText} />
+                  </Pressable>
+                ) : (
+                  <View style={styles.fineList}>
+                    {dashboard.ringkasanDenda.daftarTerbaru.slice(0, 5).map((inv) => {
+                      const st = labelStatusDenda(inv.status);
+                      return (
+                        <View key={inv.id} style={styles.fineRow}>
+                          <View style={styles.fineRowInfo}>
+                            <Text style={styles.fineRowName} numberOfLines={1}>
+                              {inv.nama || 'Praktikan'} ({inv.nim || '—'})
+                            </Text>
+                            <Text style={styles.fineRowMeta} numberOfLines={1}>
+                              {inv.praktikum} · Telat {inv.lateMinutes} mnt · {labelTanggal(inv.tanggalSesi)}
+                            </Text>
+                          </View>
+                          <View style={styles.fineRowRight}>
+                            <Text style={styles.fineRowAmount}>{formatRupiah(inv.amount)}</Text>
+                            <Text
+                              style={[
+                                styles.fineRowStatus,
+                                { color: st.lunas ? colors.success : colors.danger },
+                              ]}
+                            >
+                              {st.label}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                    <TombolLihat buka total={BATAS_RINGKAS + 1} onPress={() => setBukaDenda(false)} />
+                  </View>
+                )}
               </View>
-            </View>
-
-            {dashboard.ringkasanDenda.aksesTerbatas ? (
-              <Text style={styles.fineHint}>
-                Koleksi tagihan denda belum dapat diakses pada aturan keamanan saat ini.
-              </Text>
-            ) : dashboard.ringkasanDenda.daftarTerbaru.length === 0 ? (
-              <Text style={styles.fineHint}>
-                Belum ada denda keterlambatan pada periode {dashboard.rentang.label.toLowerCase()}.
-              </Text>
-            ) : (
-              <View style={styles.fineList}>
-                {dashboard.ringkasanDenda.daftarTerbaru.slice(0, 5).map((inv) => {
-                  const st = labelStatusDenda(inv.status);
-                  return (
-                    <View key={inv.id} style={styles.fineRow}>
-                      <View style={styles.fineRowInfo}>
-                        <Text style={styles.fineRowName} numberOfLines={1}>
-                          {inv.nama || 'Praktikan'} ({inv.nim || '—'})
-                        </Text>
-                        <Text style={styles.fineRowMeta} numberOfLines={1}>
-                          {inv.praktikum} · Telat {inv.lateMinutes} mnt · {labelTanggal(inv.tanggalSesi)}
-                        </Text>
-                      </View>
-                      <View style={styles.fineRowRight}>
-                        <Text style={styles.fineRowAmount}>{formatRupiah(inv.amount)}</Text>
-                        <Text
-                          style={[
-                            styles.fineRowStatus,
-                            { color: st.lunas ? colors.success : colors.danger },
-                          ]}
-                        >
-                          {st.label}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
+              </>
+            ) : null}
+            {bagian === 'lab' ? (
+              <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Status Praktikum per Lab</Text>
+                <Text style={styles.sectionCount}>{dashboard.statusPerLab.length} lab</Text>
               </View>
-            )}
-          </View>
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Status Praktikum per Lab</Text>
-            <Text style={styles.sectionCount}>{dashboard.statusPerLab.length} lab</Text>
-          </View>
-          <View style={styles.listGap}>
-            {dashboard.statusPerLab.map((item) => (
-              <LabCard key={item.lab.kode} item={item} />
-            ))}
-          </View>
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Sesi Sedang Berjalan</Text>
-            <Text style={styles.sectionCount}>{dashboard.sesiBerjalan.length}</Text>
-          </View>
-          {dashboard.sesiBerjalan.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyBoxText}>
-                Tidak ada sesi praktikum yang sedang berlangsung pada periode ini.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.listGap}>
-              {dashboard.sesiBerjalan.map((item) => (
-                <SessionRowCard key={item.session.id} item={item} badgeMode="session" />
-              ))}
-            </View>
-          )}
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Sesi Berikutnya</Text>
-            <Text style={styles.sectionCount}>{dashboard.sesiBerikutnya.length}</Text>
-          </View>
-          {dashboard.sesiBerikutnya.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyBoxText}>
-                Tidak ada jadwal sesi berikutnya pada periode {dashboard.rentang.label.toLowerCase()}.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.listGap}>
-              {dashboard.sesiBerikutnya.map((item) => (
-                <SessionRowCard key={item.session.id} item={item} badgeMode="session" />
-              ))}
-            </View>
-          )}
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Riwayat Kegiatan Praktikum</Text>
-            <Text style={styles.sectionCount}>{dashboard.riwayatKegiatan.length}</Text>
-          </View>
-          {dashboard.riwayatKegiatan.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyBoxText}>
-                Belum ada riwayat kegiatan praktikum pada periode {dashboard.rentang.label.toLowerCase()}.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.listGap}>
-              {dashboard.riwayatKegiatan.map((item) => (
-                <SessionRowCard key={item.session.id} item={item} badgeMode="history" />
-              ))}
-            </View>
-          )}
-        </>
-      )}
-    </ScrollView>
+              <View style={styles.listGap}>
+                {(bukaLab ? labUrut.semua : labUrut.utama).map((item) => (
+                  <LabRow
+                    key={item.lab.kode}
+                    item={item}
+                    buka={labTerbuka === item.lab.kode}
+                    onToggle={() => setLabTerbuka(labTerbuka === item.lab.kode ? null : item.lab.kode)}
+                  />
+                ))}
+                {labUrut.lainnya > 0 ? (
+                  <Pressable
+                    onPress={() => setBukaLab((v) => !v)}
+                    style={({ pressed }) => [styles.lihatBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.lihatText}>
+                      {bukaLab ? 'Sembunyikan lab lainnya' : `Lihat lab lainnya (${labUrut.lainnya})`}
+                    </Text>
+                    <Ionicons name={bukaLab ? 'chevron-up' : 'chevron-down'} size={14} color={colors.primaryText} />
+                  </Pressable>
+                ) : null}
+              </View>
+              </>
+            ) : null}
+            {bagian === 'riwayat' ? (
+              <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Riwayat Kegiatan Praktikum</Text>
+                <Text style={styles.sectionCount}>{dashboard.riwayatKegiatan.length}</Text>
+              </View>
+              {dashboard.riwayatKegiatan.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyBoxText}>
+                    Belum ada riwayat kegiatan praktikum pada periode {dashboard.rentang.label.toLowerCase()}.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.listGap}>
+                  {(bukaRiwayat ? dashboard.riwayatKegiatan : dashboard.riwayatKegiatan.slice(0, BATAS_RINGKAS)).map((item) => (
+                    <SessionRowCard key={item.session.id} item={item} badgeMode="history" />
+                  ))}
+                  <TombolLihat
+                    buka={bukaRiwayat}
+                    total={dashboard.riwayatKegiatan.length}
+                    onPress={() => setBukaRiwayat((v) => !v)}
+                  />
+                </View>
+              )}
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -499,7 +731,16 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   stateWrap: { flex: 1, backgroundColor: colors.bg },
+  headerBand: {
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: colors.card,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  headerAksi: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   profileRow: {
+    minHeight: TINGGI_ISI_HEADER,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -717,6 +958,37 @@ const styles = StyleSheet.create({
   historyPillTextDone: { color: statusTokens.success.text },
   historyPillTextMissed: { color: statusTokens.warning.text },
   emptyCard: { marginTop: 8 },
+  lihatBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 8,
+  },
+  lihatText: { fontSize: 12.5, fontFamily: font.bold, color: colors.primaryText },
+  labRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  labRowBuka: { borderColor: colors.primary, marginBottom: 6 },
+  tindakCard: {
+    gap: 6,
+    padding: 14,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: colors.warningTint,
+  },
+  tindakKepala: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  tindakRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  tindakText: { flex: 1, fontSize: 12.5, lineHeight: 18, fontFamily: font.semibold, color: colors.text },
   emptyBox: {
     padding: 14,
     borderRadius: 16,
