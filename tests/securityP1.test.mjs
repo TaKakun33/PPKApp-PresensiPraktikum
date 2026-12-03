@@ -9,6 +9,7 @@ import {
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LATE_FEE_AMOUNT,
   enrollmentDocId,
+  extractLabCodesFromProfile,
   kodeKelasValid,
   normalisasiCakupanMatkulAslab,
   resolvePraktikumIdKelas,
@@ -134,4 +135,15 @@ test('Cek bentrok jadwal Asprak/Praktikan: mendeteksi slot sama mendatang dan me
     { kelasId: 'struktur-data_B1', tanggal: '2026-12-05', slot: 2 },
   );
   assert.equal(cariSlotBentrok(target, lainAman, '2026-12-03'), null);
+});
+
+test('extractLabCodesFromProfile: membaca labCodes dan menormalisasi ke huruf besar unik', () => {
+  assert.deepEqual(
+    extractLabCodesFromProfile({
+      labCodes: ['AP', 'b', 'C', 'ap'],
+      labKode: 'lab1',
+    }),
+    ['AP', 'B', 'C', 'LAB1'],
+  );
+  assert.deepEqual(extractLabCodesFromProfile({}), []);
 });
