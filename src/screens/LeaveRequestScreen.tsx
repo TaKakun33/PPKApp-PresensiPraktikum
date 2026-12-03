@@ -23,6 +23,7 @@ import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
 import PrimaryButton from '../components/PrimaryButton';
 import ScreenHeader from '../components/ScreenHeader';
+import SelectField from '../components/SelectField';
 import StatusBadge from '../components/StatusBadge';
 import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
@@ -248,88 +249,78 @@ export default function LeaveRequestScreen() {
       </Text>
 
       <Card style={styles.formCard}>
-        <Text style={styles.label}>Pilih kelas</Text>
         {classes.length === 0 ? (
-          <View style={styles.infoBox}>
-            <Ionicons name="information-circle-outline" size={16} color={colors.text} />
-            <Text style={styles.infoText}>Kamu belum terdaftar di kelas mana pun. Hubungi asisten pengampu.</Text>
-          </View>
+          <>
+            <Text style={styles.label}>Pilih kelas</Text>
+            <View style={styles.infoBox}>
+              <Ionicons name="information-circle-outline" size={16} color={colors.text} />
+              <Text style={styles.infoText}>Kamu belum terdaftar di kelas mana pun. Hubungi asisten pengampu.</Text>
+            </View>
+          </>
         ) : (
-          <View style={styles.kelasChips}>
-            {classes.map((kelas) => {
-              const aktif = selectedKelasId === kelas.id;
-              return (
-                <Pressable
-                  key={kelas.id}
-                  style={[styles.kelasChip, aktif && styles.kelasChipActive]}
-                  onPress={() => pilihKelas(kelas.id)}
-                  disabled={submitting}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: aktif }}
-                >
-                  <Text style={[styles.kelasChipText, aktif && styles.kelasChipTextActive]}>
-                    {labelKelas(kelas)}
-                  </Text>
-                  <Text style={[styles.kelasChipSub, aktif && styles.kelasChipTextActive]} numberOfLines={1}>
-                    {kelas.praktikum}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <>
+          <Text style={styles.label}>Pilih kelas</Text>
+          <SelectField
+            tanpaLabel
+            label="Pilih kelas"
+            value={selectedKelasId}
+            options={classes.map((kelas) => ({ value: kelas.id, label: labelKelas(kelas), sub: kelas.praktikum }))}
+            onChange={pilihKelas}
+            placeholder="Pilih kelas"
+            disabled={submitting}
+          />
+          </>
         )}
 
-        <Text style={[styles.label, styles.labelSpaced]}>Pilih sesi</Text>
         {!selectedKelas ? (
-          <View style={styles.infoBox}>
-            <Ionicons name="information-circle-outline" size={16} color={colors.text} />
-            <Text style={styles.infoText}>Pilih kelas terlebih dahulu untuk melihat sesinya.</Text>
-          </View>
+          <>
+            <Text style={[styles.label, styles.labelSpaced]}>Pilih sesi</Text>
+            <View style={styles.infoBox}>
+              <Ionicons name="information-circle-outline" size={16} color={colors.text} />
+              <Text style={styles.infoText}>Pilih kelas terlebih dahulu untuk melihat sesinya.</Text>
+            </View>
+          </>
         ) : opsiSesi.length === 0 ? (
-          <View style={styles.infoBox}>
-            <Ionicons name="information-circle-outline" size={16} color={colors.text} />
-            <Text style={styles.infoText}>
-              Belum ada sesi di kelas ini yang bisa diajukan izin. Sesi yang sudah ditutup tidak ditampilkan.
-            </Text>
-          </View>
+          <>
+            <Text style={[styles.label, styles.labelSpaced]}>Pilih sesi</Text>
+            <View style={styles.infoBox}>
+              <Ionicons name="information-circle-outline" size={16} color={colors.text} />
+              <Text style={styles.infoText}>
+                Belum ada sesi di kelas ini yang bisa diajukan izin. Sesi yang sudah ditutup tidak ditampilkan.
+              </Text>
+            </View>
+          </>
         ) : (
-          <View style={styles.optionList}>
-            {opsiSesi.map((s) => {
-              const attended = attendedSessionIds.has(s.id);
-              const taken = activeSessionIds.has(s.id) || attended;
-              const selected = selectedId === s.id;
-              return (
-                <Pressable
-                  key={s.id}
-                  style={[styles.option, selected && styles.optionSelected, taken && styles.optionDisabled]}
-                  onPress={() => {
-                    setSelectedId(s.id);
-                    setFormError('');
-                  }}
-                  disabled={taken || submitting}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, disabled: taken }}
-                >
-                  <Ionicons
-                    name={selected ? 'radio-button-on' : 'radio-button-off'}
-                    size={20}
-                    color={selected ? colors.primaryText : colors.placeholder}
-                  />
-                  <View style={styles.optionBody}>
-                    <Text style={styles.optionTitle}>{s.praktikum}</Text>
-                    <Text style={styles.optionMeta}>
-                      {s.tanggal} · {s.waktuMulai}–{s.waktuSelesai} · {s.ruangan}
-                    </Text>
-                    {attended ? (
-                      <Text style={styles.optionTaken}>Kamu sudah presensi, tidak bisa mengajukan izin</Text>
-                    ) : taken ? (
-                      <Text style={styles.optionTaken}>Izin untuk sesi ini sudah diajukan</Text>
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+          <>
+            <Text style={[styles.label, styles.labelSpaced]}>Pilih sesi</Text>
+            <SelectField
+              tanpaLabel
+              label="Pilih sesi"
+              value={selectedId}
+              options={opsiSesi.map((sesi) => {
+                const attended = attendedSessionIds.has(sesi.id);
+                const taken = activeSessionIds.has(sesi.id) || attended;
+                const meta = `${sesi.tanggal} · ${sesi.waktuMulai}–${sesi.waktuSelesai} · ${sesi.ruangan}`;
+                return {
+                  value: sesi.id,
+                  label: sesi.praktikum,
+                  // Sesi yang sudah dipresensi / sudah diajukan tetap terlihat tapi tidak bisa dipilih.
+                  sub: attended
+                    ? `${meta} · sudah presensi`
+                    : taken
+                      ? `${meta} · izin sudah diajukan`
+                      : meta,
+                  disabled: taken,
+                };
+              })}
+              onChange={(id) => {
+                setSelectedId(id);
+                setFormError('');
+              }}
+              placeholder="Pilih sesi"
+              disabled={submitting}
+            />
+          </>
         )}
 
         <Text style={[styles.label, styles.labelSpaced]}>Catatan izin</Text>
@@ -492,13 +483,8 @@ const styles = StyleSheet.create({
     paddingBottom: layout.tabBarSpace,
   },
   headerWrap: { gap: 14, marginBottom: 12 },
-  subtitle: {
-    fontSize: 13.5,
-    lineHeight: 20,
-    fontFamily: font.semibold,
-    color: colors.text,
-    textAlign: 'justify',
-  },
+  // Teks pembuka disamakan dengan gaya keterangan (caption) di layar lain.
+  subtitle: { ...text.caption, lineHeight: 19 },
   formCard: { padding: 18, gap: 10 },
   label: { ...text.bodyStrong },
   labelSpaced: { marginTop: 6 },
