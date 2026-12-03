@@ -1,11 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Attendance, LeaveRequest, Session } from '../lib/types';
 import ErrorState from '../components/ErrorState';
 import LoadingState from '../components/LoadingState';
+import PrimaryButton from '../components/PrimaryButton';
 import ScreenHeader from '../components/ScreenHeader';
 import StatusBadge from '../components/StatusBadge';
 import { colors, font, layout, radius, status as statusTokens, text } from '../constants/theme';
@@ -15,16 +16,31 @@ import {
   subscribeLeaveHistory,
 } from '../services/historyService';
 import { labelKategori } from '../services/aiService';
-import { subscribeMyPayments, type PaymentRecord } from '../services/paymentService';
+import {
+  reopenPendingPayment,
+  subscribeMyPayments,
+  syncPaymentStatus,
+  type PaymentRecord,
+} from '../services/paymentService';
 import { labelTanggal, subscribeSessions } from '../services/sessionService';
+import { formatTanggalJam } from '../utils/format';
 import {
   formatMetodePembayaran,
   formatRupiah,
+  keteranganStatusTransaksi,
   labelStatusTransaksi,
   type PaymentTransactionStatus,
 } from '../utils/paymentFormat';
 
 type RiwayatTab = 'presensi' | 'perizinan' | 'pembayaran';
+type PaymentStatusFilter = 'semua' | PaymentTransactionStatus;
+
+const PAYMENT_FILTER_OPTIONS: { key: PaymentStatusFilter; label: string }[] = [
+  { key: 'semua', label: 'Semua' },
+  { key: 'success', label: 'Success' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'failed', label: 'Failed' },
+];
 
 const PAYMENT_STATUS_STYLE: Record<PaymentTransactionStatus, { bg: string; text: string }> = {
   success: statusTokens.success,
@@ -33,6 +49,26 @@ const PAYMENT_STATUS_STYLE: Record<PaymentTransactionStatus, { bg: string; text:
 };
 
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatWaktuTransaksi(item: PaymentRecord): string {
+  if (item.transactionTime) {
+    const normalized = item.transactionTime.includes('T')
+      ? item.transactionTime
+      : `${item.transactionTime.replace(' ', 'T')}+07:00`;
+    const d = new Date(normalized);
+    if (!Number.isNaN(d.getTime())) return formatTanggalJam(d.toISOString());
+    return item.transactionTime;
+  }
+  if (item.paidAtMs) return formatTanggalJam(new Date(item.paidAtMs).toISOString());
+  if (item.createdAtMs) return formatTanggalJam(new Date(item.createdAtMs).toISOString());
+  return 'Menunggu sinkronisasi...';
+}
+
+function formatTanggalTagihan(item: PaymentRecord): string {
+  if (item.tanggalSesi) return labelTanggal(item.tanggalSesi);
+  if (item.createdAtMs) return labelTanggal(new Date(item.createdAtMs).toISOString().slice(0, 10));
+  return '-';
+}
 
 function timestampToDate(value: unknown): Date | null {
   if (value == null) return null;
@@ -59,18 +95,14 @@ function formatTimestamp(value: unknown): string {
   return `${date.getDate()} ${BULAN[date.getMonth()]} ${date.getFullYear()} • ${jam}.${menit}`;
 }
 
-function tanggalLokal(): string {
-  const now = new Date();
-  const bulan = String(now.getMonth() + 1).padStart(2, '0');
-  const tanggal = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${bulan}-${tanggal}`;
-}
-
 export default function HistoryScreen() {
   const { profile } = useAuth();
   const uid = profile?.id ?? '';
 
   const [activeTab, setActiveTab] = useState<RiwayatTab>('presensi');
+  const [paymentFilter, setPaymentFilter] = useState<PaymentStatusFilter>('semua');
+  const [selectedPayment, setSelectedPayment] = useState<PaymentRecord | null>(null);
+  const [busyOrder, setBusyOrder] = useState<string | null>(null);
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -147,16 +179,71 @@ export default function HistoryScreen() {
     [sessions],
   );
 
-  const persentaseHadir = useMemo(() => {
-    const hariIni = tanggalLokal();
-    const lampau = sessions.filter(
-      (session) => session.status === 'ditutup' || session.tanggal < hariIni,
-    );
-    if (lampau.length === 0) return 0;
-    const sesiHadir = new Set(attendances.map((attendance) => attendance.sessionId));
-    const hadir = lampau.filter((session) => sesiHadir.has(session.id)).length;
-    return Math.round((hadir / lampau.length) * 100);
-  }, [sessions, attendances]);
+  const paymentSummary = useMemo(() => {
+    let success = 0;
+    let pending = 0;
+    let failed = 0;
+    let totalPaidNominal = 0;
+
+    for (const p of payments) {
+      if (p.status === 'success') {
+        success += 1;
+        totalPaidNominal += p.amount;
+      } else if (p.status === 'pending') {
+        pending += 1;
+      } else {
+        failed += 1;
+      }
+    }
+
+    return { success, pending, failed, totalPaidNominal };
+  }, [payments]);
+
+  const filteredPayments = useMemo(
+    () =>
+      paymentFilter === 'semua'
+        ? payments
+        : payments.filter((p) => p.status === paymentFilter),
+    [payments, paymentFilter],
+  );
+
+  const activeSelectedPayment = useMemo(
+    () =>
+      selectedPayment
+        ? payments.find((p) => p.id === selectedPayment.id) ?? selectedPayment
+        : null,
+    [payments, selectedPayment],
+  );
+
+  const handleSyncPayment = async (item: PaymentRecord) => {
+    if (busyOrder) return;
+    setBusyOrder(item.orderId);
+    try {
+      await syncPaymentStatus({ orderId: item.orderId });
+    } catch (err) {
+      Alert.alert(
+        'Gagal Memverifikasi',
+        err instanceof Error ? err.message : 'Tidak dapat menyinkronkan status transaksi.',
+      );
+    } finally {
+      setBusyOrder(null);
+    }
+  };
+
+  const handleReopenPayment = async (item: PaymentRecord) => {
+    if (busyOrder) return;
+    setBusyOrder(item.orderId);
+    try {
+      await reopenPendingPayment(item);
+    } catch (err) {
+      Alert.alert(
+        'Gagal Membuka Pembayaran',
+        err instanceof Error ? err.message : 'Tidak dapat membuka halaman pembayaran.',
+      );
+    } finally {
+      setBusyOrder(null);
+    }
+  };
 
   const isLoading = Boolean(uid) && (!attLoaded || !leaveLoaded || !paymentLoaded || !sessionLoaded);
 
@@ -197,7 +284,7 @@ export default function HistoryScreen() {
       ? attendances.length
       : activeTab === 'perizinan'
         ? leaves.length
-        : payments.length;
+        : filteredPayments.length;
 
   return (
     <View style={styles.screen}>
@@ -226,52 +313,68 @@ export default function HistoryScreen() {
           })}
         </View>
 
-        <View style={styles.banner}>
-          <View style={styles.bannerCircle} />
-          <View style={styles.bannerIcon}>
-            <Ionicons
-              name={activeTab === 'pembayaran' ? 'receipt-outline' : 'checkmark'}
-              size={23}
-              color={colors.onSecondary}
-            />
-          </View>
-          <View style={styles.bannerBody}>
-            <Text style={styles.bannerValue}>
-              {activeTab === 'pembayaran'
-                ? formatRupiah(
-                    payments
-                      .filter((p) => p.status === 'success')
-                      .reduce((acc, p) => acc + p.amount, 0),
-                  )
-                : `${persentaseHadir}%`}
-            </Text>
-            <Text style={styles.bannerLabel}>
-              {activeTab === 'pembayaran'
-                ? 'total pembayaran denda berhasil diverifikasi'
-                : 'tingkat kehadiran semester ini'}
-            </Text>
-          </View>
-        </View>
-
         {activeTab === 'pembayaran' ? (
-          <View style={styles.paymentShortcutRow}>
-            <Pressable
-              style={({ pressed }) => [styles.paymentShortcutBtn, pressed && styles.pressed]}
-              onPress={() => router.push('/pembayaran' as never)}
-              accessibilityRole="button"
-            >
-              <Ionicons name="wallet-outline" size={16} color={colors.primaryText} />
-              <Text style={styles.paymentShortcutText}>Tagihan Denda</Text>
-            </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.paymentShortcutBtn, pressed && styles.pressed]}
-              onPress={() => router.push('/pembayaran/riwayat' as never)}
-              accessibilityRole="button"
-            >
-              <Ionicons name="receipt-outline" size={16} color={colors.primaryText} />
-              <Text style={styles.paymentShortcutText}>Detail Riwayat</Text>
-            </Pressable>
-          </View>
+          <>
+            <View style={styles.banner}>
+              <View style={styles.bannerCircle} />
+              <View style={styles.bannerTop}>
+                <View style={styles.bannerIcon}>
+                  <Ionicons name="receipt-outline" size={23} color={colors.onSecondary} />
+                </View>
+                <View style={styles.bannerBody}>
+                  <Text style={styles.bannerValue}>
+                    {formatRupiah(paymentSummary.totalPaidNominal)}
+                  </Text>
+                  <Text style={styles.bannerLabel}>
+                    total pembayaran denda berhasil diverifikasi
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                style={({ pressed }) => [styles.bannerAction, pressed && styles.pressed]}
+                onPress={() => router.push('/pembayaran' as never)}
+                accessibilityRole="button"
+                accessibilityLabel="Buka daftar tagihan denda"
+              >
+                <Ionicons name="wallet-outline" size={15} color={colors.onHighlight} />
+                <Text style={styles.bannerActionText}>Tagihan Denda</Text>
+                <Ionicons name="arrow-forward" size={14} color={colors.onHighlight} />
+              </Pressable>
+            </View>
+
+            <View style={styles.paymentFilterRow}>
+              {PAYMENT_FILTER_OPTIONS.map((opt) => {
+                const active = paymentFilter === opt.key;
+                const count =
+                  opt.key === 'semua'
+                    ? payments.length
+                    : opt.key === 'success'
+                      ? paymentSummary.success
+                      : opt.key === 'pending'
+                        ? paymentSummary.pending
+                        : paymentSummary.failed;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setPaymentFilter(opt.key)}
+                    style={[styles.paymentFilterChip, active && styles.paymentFilterChipActive]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text
+                      style={[styles.paymentFilterText, active && styles.paymentFilterTextActive]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
+                    >
+                      {opt.label}
+                      {count > 0 ? ` (${count})` : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
         ) : null}
 
         <View style={styles.sectionHeader}>
@@ -305,14 +408,18 @@ export default function HistoryScreen() {
                 ? 'Belum ada presensi'
                 : activeTab === 'perizinan'
                   ? 'Belum ada pengajuan izin'
-                  : 'Belum ada transaksi pembayaran'}
+                  : payments.length === 0
+                    ? 'Belum ada transaksi pembayaran'
+                    : `Belum ada transaksi ${labelStatusTransaksi(paymentFilter as PaymentTransactionStatus).toLowerCase()}`}
             </Text>
             <Text style={styles.emptyText}>
               {activeTab === 'presensi'
                 ? 'Catatan kehadiranmu akan muncul di sini.'
                 : activeTab === 'perizinan'
                   ? 'Pengajuan izin yang kamu kirim akan muncul di sini.'
-                  : 'Riwayat pembayaran denda melalui Midtrans akan tersimpan permanen di sini.'}
+                  : payments.length === 0
+                    ? 'Riwayat pembayaran denda melalui Midtrans akan tersimpan permanen di sini.'
+                    : 'Pilih filter status lain untuk melihat transaksi lainnya.'}
             </Text>
           </View>
         ) : activeTab === 'presensi' ? (
@@ -384,45 +491,67 @@ export default function HistoryScreen() {
           </View>
         ) : (
           <View style={styles.list}>
-            {payments.map((payment) => {
+            {filteredPayments.map((payment) => {
               const badge = PAYMENT_STATUS_STYLE[payment.status];
-              const waktuTeks =
-                payment.transactionTime ||
-                formatTimestamp(payment.paidAt ?? payment.createdAt);
-              const tglTagihan = payment.tanggalSesi
-                ? labelTanggal(payment.tanggalSesi)
-                : formatTimestamp(payment.createdAt);
 
               return (
                 <Pressable
                   key={payment.id}
-                  onPress={() => router.push('/pembayaran/riwayat' as never)}
-                  style={({ pressed }) => [styles.leaveCard, pressed && styles.pressed]}
+                  onPress={() => setSelectedPayment(payment)}
+                  style={({ pressed }) => [styles.paymentCard, pressed && styles.pressed]}
                   accessibilityRole="button"
+                  accessibilityLabel={`Rincian transaksi ${payment.praktikum} ${labelStatusTransaksi(payment.status)}`}
                 >
-                  <View style={styles.leaveTop}>
-                    <View style={styles.itemIcon}>
-                      <Ionicons name="receipt-outline" size={16} color={colors.text} />
-                    </View>
-                    <View style={styles.itemBody}>
-                      <Text style={styles.itemTitle} numberOfLines={1}>
+                  <View style={styles.paymentCardTop}>
+                    <View style={styles.paymentCardInfo}>
+                      <Text style={styles.paymentOrderCode} numberOfLines={1}>
+                        {payment.orderId}
+                      </Text>
+                      <Text style={styles.paymentSessionTitle} numberOfLines={1}>
                         {payment.praktikum}
                         {payment.ruangan ? ` • ${payment.ruangan}` : ''}
                       </Text>
-                      <Text style={styles.itemMeta} numberOfLines={1}>
-                        Tagihan: {tglTagihan} • {formatMetodePembayaran(payment.paymentType)}
-                      </Text>
                     </View>
                     <View style={[styles.paymentPill, { backgroundColor: badge.bg }]}>
+                      <View style={[styles.paymentPillDot, { backgroundColor: badge.text }]} />
                       <Text style={[styles.paymentPillText, { color: badge.text }]}>
                         {labelStatusTransaksi(payment.status)}
                       </Text>
                     </View>
                   </View>
 
-                  <View style={styles.paymentMetaRow}>
-                    <Text style={styles.itemMeta}>Waktu transaksi: {waktuTeks}</Text>
+                  <View style={styles.paymentDetailBox}>
+                    {payment.invoiceNumber ? (
+                      <View style={styles.paymentDetailRow}>
+                        <Text style={styles.paymentDetailLabel}>No. Tagihan</Text>
+                        <Text style={styles.paymentDetailValue}>{payment.invoiceNumber}</Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.paymentDetailRow}>
+                      <Text style={styles.paymentDetailLabel}>Tanggal Tagihan / Sesi</Text>
+                      <Text style={styles.paymentDetailValue}>
+                        {formatTanggalTagihan(payment)}
+                        {payment.waktuMulaiSesi ? ` (${payment.waktuMulaiSesi} WIB)` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.paymentDetailRow}>
+                      <Text style={styles.paymentDetailLabel}>Waktu Transaksi</Text>
+                      <Text style={styles.paymentDetailValue}>{formatWaktuTransaksi(payment)}</Text>
+                    </View>
+                    <View style={styles.paymentDetailRow}>
+                      <Text style={styles.paymentDetailLabel}>Metode Pembayaran</Text>
+                      <Text style={styles.paymentDetailValue}>
+                        {formatMetodePembayaran(payment.paymentType)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.paymentCardFooter}>
                     <Text style={styles.paymentAmount}>{formatRupiah(payment.amount)}</Text>
+                    <View style={styles.paymentDetailLink}>
+                      <Text style={styles.paymentDetailLinkText}>Lihat rincian</Text>
+                      <Ionicons name="chevron-forward" size={14} color={colors.primaryText} />
+                    </View>
                   </View>
                 </Pressable>
               );
@@ -430,6 +559,126 @@ export default function HistoryScreen() {
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        visible={activeSelectedPayment !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedPayment(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            style={styles.modalBackdropHit}
+            onPress={() => setSelectedPayment(null)}
+            accessibilityLabel="Tutup detail pembayaran"
+          />
+          {activeSelectedPayment ? (
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Rincian Transaksi</Text>
+                <Pressable onPress={() => setSelectedPayment(null)} hitSlop={8}>
+                  <Ionicons name="close" size={22} color={colors.text} />
+                </Pressable>
+              </View>
+
+              <View
+                style={[
+                  styles.modalStatusBanner,
+                  { backgroundColor: PAYMENT_STATUS_STYLE[activeSelectedPayment.status].bg },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modalStatusTitle,
+                    { color: PAYMENT_STATUS_STYLE[activeSelectedPayment.status].text },
+                  ]}
+                >
+                  {labelStatusTransaksi(activeSelectedPayment.status).toUpperCase()}
+                </Text>
+                <Text style={styles.modalStatusDesc}>
+                  {keteranganStatusTransaksi(activeSelectedPayment.status)}
+                </Text>
+              </View>
+
+              <View style={styles.receiptRows}>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Order ID</Text>
+                  <Text selectable style={styles.paymentDetailValue}>
+                    {activeSelectedPayment.orderId}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>No. Tagihan</Text>
+                  <Text selectable style={styles.paymentDetailValue}>
+                    {activeSelectedPayment.invoiceNumber}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Sesi Praktikum</Text>
+                  <Text style={styles.paymentDetailValue}>
+                    {activeSelectedPayment.praktikum}
+                    {activeSelectedPayment.ruangan ? ` • ${activeSelectedPayment.ruangan}` : ''}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Tanggal Tagihan</Text>
+                  <Text style={styles.paymentDetailValue}>
+                    {formatTanggalTagihan(activeSelectedPayment)}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Waktu Transaksi</Text>
+                  <Text style={styles.paymentDetailValue}>
+                    {formatWaktuTransaksi(activeSelectedPayment)}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Metode</Text>
+                  <Text style={styles.paymentDetailValue}>
+                    {formatMetodePembayaran(activeSelectedPayment.paymentType)}
+                  </Text>
+                </View>
+                <View style={styles.paymentDetailRow}>
+                  <Text style={styles.paymentDetailLabel}>Nominal</Text>
+                  <Text style={[styles.paymentDetailValue, styles.receiptAmount]}>
+                    {formatRupiah(activeSelectedPayment.amount)}
+                  </Text>
+                </View>
+              </View>
+
+              {activeSelectedPayment.status === 'pending' ? (
+                <View style={styles.modalActions}>
+                  <PrimaryButton
+                    label="Lanjutkan Pembayaran"
+                    size="sm"
+                    loading={busyOrder === activeSelectedPayment.orderId}
+                    disabled={busyOrder !== null}
+                    onPress={() => void handleReopenPayment(activeSelectedPayment)}
+                  />
+                  <PrimaryButton
+                    label="Verifikasi Status ke Server"
+                    variant="secondary"
+                    size="sm"
+                    loading={busyOrder === activeSelectedPayment.orderId}
+                    disabled={busyOrder !== null}
+                    onPress={() => void handleSyncPayment(activeSelectedPayment)}
+                  />
+                </View>
+              ) : activeSelectedPayment.status === 'failed' ? (
+                <PrimaryButton
+                  label="Buka Tagihan untuk Bayar Ulang"
+                  size="sm"
+                  onPress={() => {
+                    const invId = activeSelectedPayment.invoiceId;
+                    setSelectedPayment(null);
+                    router.push({ pathname: '/pembayaran', params: { invoiceId: invId } } as never);
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -465,12 +714,15 @@ const styles = StyleSheet.create({
   segmentTextActive: { color: colors.onPrimary, fontFamily: font.bold },
   banner: {
     overflow: 'hidden',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
     backgroundColor: colors.secondary,
     borderRadius: radius.card,
     padding: 18,
+    gap: 14,
+  },
+  bannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
   bannerCircle: {
     position: 'absolute',
@@ -501,6 +753,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: font.medium,
     color: 'rgba(255,255,255,0.82)',
+  },
+  bannerAction: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.highlightOnBrand,
+    borderRadius: radius.pill,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+  },
+  bannerActionText: {
+    fontSize: 12,
+    fontFamily: font.bold,
+    color: colors.onHighlight,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -584,31 +851,123 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 14, fontFamily: font.bold, color: colors.text },
   emptyText: { fontSize: 12, lineHeight: 17, fontFamily: font.medium, textAlign: 'center', color: colors.textSecondary },
   pressed: { opacity: 0.85 },
-  paymentShortcutRow: { flexDirection: 'row', gap: 8 },
-  paymentShortcutBtn: {
-    flex: 1,
+  paymentFilterRow: {
     flexDirection: 'row',
+    gap: 6,
+  },
+  paymentFilterChip: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 14,
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
   },
-  paymentShortcutText: { fontSize: 12.5, fontFamily: font.bold, color: colors.primaryText },
+  paymentFilterChipActive: {
+    backgroundColor: colors.tint,
+    borderColor: colors.primary,
+  },
+  paymentFilterText: {
+    fontSize: 11,
+    fontFamily: font.semibold,
+    color: colors.textSecondary,
+  },
+  paymentFilterTextActive: {
+    fontFamily: font.bold,
+    color: colors.primaryText,
+  },
+  paymentCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 20,
+    padding: 15,
+    gap: 10,
+  },
+  paymentCardTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  paymentCardInfo: { flex: 1, gap: 2 },
+  paymentOrderCode: { fontSize: 11, fontFamily: font.bold, color: colors.secondaryText },
+  paymentSessionTitle: { fontSize: 14.5, fontFamily: font.extraBold, color: colors.text },
   paymentPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,
   },
+  paymentPillDot: { width: 6, height: 6, borderRadius: 3 },
   paymentPillText: { fontSize: 11, fontFamily: font.bold },
-  paymentMetaRow: {
+  paymentDetailBox: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    padding: 10,
+    gap: 5,
+  },
+  paymentDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  paymentDetailLabel: { ...text.caption, flexShrink: 0 },
+  paymentDetailValue: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: font.semibold,
+    color: colors.text,
+    textAlign: 'right',
+  },
+  paymentCardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  paymentAmount: { fontSize: 16, fontFamily: font.extraBold, color: colors.text },
+  paymentDetailLink: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  paymentDetailLinkText: { fontSize: 12, fontFamily: font.semibold, color: colors.primaryText },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: colors.overlay,
+  },
+  modalBackdropHit: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  modalCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.card,
+    padding: 18,
+    gap: 14,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalTitle: { fontSize: 17, fontFamily: font.extraBold, color: colors.text },
+  modalStatusBanner: {
+    borderRadius: 14,
+    padding: 12,
+    alignItems: 'center',
+    gap: 2,
+  },
+  modalStatusTitle: { fontSize: 13, fontFamily: font.extraBold, letterSpacing: 0.6 },
+  modalStatusDesc: { fontSize: 12, fontFamily: font.medium, color: colors.text },
+  receiptRows: {
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    padding: 12,
     gap: 8,
   },
-  paymentAmount: { fontSize: 14, fontFamily: font.extraBold, color: colors.text },
+  receiptAmount: { fontSize: 15, fontFamily: font.extraBold },
+  modalActions: { gap: 8 },
 });
