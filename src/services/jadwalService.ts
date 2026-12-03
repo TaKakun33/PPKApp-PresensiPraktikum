@@ -154,7 +154,7 @@ async function bookingKelas(kelasIds: string[]): Promise<LabBooking[]> {
   return hasil;
 }
 
-type InfoKelas = { id: string; namaKelas: string; praktikum: string; pesertaIds: string[] };
+type InfoKelas = { id: string; namaKelas: string; praktikum: string; pesertaIds: string[]; asistenId: string; asistenIds: string[] };
 
 async function getInfoKelas(kelasId: string): Promise<InfoKelas | null> {
   const snap = await getDoc(doc(db, 'classes', kelasId));
@@ -165,6 +165,8 @@ async function getInfoKelas(kelasId: string): Promise<InfoKelas | null> {
     namaKelas: d.namaKelas ?? '',
     praktikum: d.praktikum ?? '',
     pesertaIds: Array.isArray(d.pesertaIds) ? d.pesertaIds : [],
+    asistenId: d.asistenId ?? '',
+    asistenIds: Array.isArray(d.asistenIds) ? d.asistenIds : (typeof d.asistenId === 'string' ? [d.asistenId] : []),
   };
 }
 
@@ -198,13 +200,33 @@ export async function cekBentrokSesi(params: {
 
   const peserta = new Set(pesertaIds);
   if (peserta.size === 0) return;
+
+  // Ambil asistenIds kelas ini
+  const kelasSaya = await getInfoKelas(kelasId);
+  if (!kelasSaya) throw new Error('Kelas tidak ditemukan.');
+  const asistenSaya = kelasSaya.asistenIds ?? [];
+
   for (const kelasLainId of new Set(lain.map((b) => b.kelasId))) {
     const kelasLain = await getInfoKelas(kelasLainId);
     if (!kelasLain) continue;
-    const bentrok = kelasLain.pesertaIds.filter((uid) => peserta.has(uid)).length;
-    if (bentrok > 0) {
+
+    // Cek bentrok peserta (sudah ada)
+    const bentrokPeserta = kelasLain.pesertaIds.filter((uid) => peserta.has(uid)).length;
+    if (bentrokPeserta > 0) {
       throw new Error(
-        `${bentrok} praktikan kelas ini juga mengikuti ${labelKelas(kelasLain)} yang punya sesi pada jam tersebut.`,
+        `${bentrokPeserta} praktikan kelas ini juga mengikuti ${labelKelas(kelasLain)} yang punya sesi pada jam tersebut.`,
+      );
+    }
+
+    // Cek bentrok Asprak (irisan asistenIds)
+    const asistenLain = kelasLain.asistenIds ?? [];
+    const bentrokAsisten = asistenSaya.filter((id) => asistenLain.includes(id)).length;
+    if (bentrokAsisten > 0) {
+      const asistenConflicting = asistenSaya.filter((id) => asistenLain.includes(id));
+      throw new Error(
+        `${bentrokAsisten} asisten${bentrokAsisten > 1 ? '' : 'a'} ${asistenConflicting
+          .map((id) => /* ambil nama asisten */ '')
+          .join(', ')} kelas ini bentrok dengan ${labelKelas(kelasLain)} pada jam tersebut.`,
       );
     }
   }
