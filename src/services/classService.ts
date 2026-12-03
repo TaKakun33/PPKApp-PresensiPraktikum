@@ -30,7 +30,7 @@ import {
   type QuerySnapshot,
 } from '@react-native-firebase/firestore';
 
-import { KODE_KELAS, MAKS_ASISTEN_KELAS, type KodeKelas } from '../lib/constants';
+import { kodeKelasValid, MAKS_ASISTEN_KELAS, type KodeKelas } from '../lib/constants';
 import { db } from '../lib/firebase';
 import type { ClassDoc, Profile } from '../lib/types';
 import { cekBentrokPeserta } from './jadwalService';
@@ -105,9 +105,9 @@ function mapClass(snap: QueryDocumentSnapshot | DocumentSnapshot): ClassDoc {
   };
 }
 
-/** "Kelas A" untuk kelas baru; nama bebas untuk kelas lama. */
+/** "Kelas A1" / "Kelas A" untuk kode kelas standar; nama bebas untuk kelas lama. */
 export function labelKelas(cls: Pick<ClassDoc, 'namaKelas'>): string {
-  return (KODE_KELAS as readonly string[]).includes(cls.namaKelas) ? `Kelas ${cls.namaKelas}` : cls.namaKelas;
+  return kodeKelasValid(cls.namaKelas) ? `Kelas ${cls.namaKelas.trim().toUpperCase()}` : cls.namaKelas;
 }
 
 /** "Pemrograman Platform Khusus" -> "pemrograman-platform-khusus" (bagian ID dokumen kelas). */
@@ -131,10 +131,11 @@ function bersihkan(input: ClassInput): ClassInput & { praktikumId: string } {
   if (praktikum.length > MAKS_PRAKTIKUM) {
     throw new Error(`Nama praktikum maksimal ${MAKS_PRAKTIKUM} karakter.`);
   }
-  if (!KODE_KELAS.includes(input.kode)) throw new Error('Pilih Kelas A, B, C, D, atau E.');
+  const kode = input.kode.trim().toUpperCase();
+  if (!kodeKelasValid(kode)) throw new Error('Kode kelas tidak valid (contoh: A1–F2 atau A–E).');
   const praktikumId = slugPraktikum(praktikum);
   if (!praktikumId) throw new Error('Nama praktikum harus memuat huruf atau angka.');
-  return { praktikum, kode: input.kode, praktikumId };
+  return { praktikum, kode, praktikumId };
 }
 
 // Listener banyak dokumen berdasarkan daftar id. Tiap dokumen didengarkan lewat listener `get`
