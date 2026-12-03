@@ -5,7 +5,15 @@
 //   nimIndex/{nim} { uid } · users/{uid} { nama, email, role, nim, kelasIds, createdAt }
 //   classes/{kelasId}.pesertaIds / asistenIds · classes/{kelasId}/peserta/{uid} { nama, nim, ditambahkanPada }
 // Sesi, jadwal, dan presensi TIDAK pernah disentuh.
-import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
+// @ts-ignore firebase-admin is supplied at runtime by the backend environment.
+import * as admin from 'firebase-admin';
+
+const { FieldValue } = admin.firestore;
+type DocumentData = Record<string, unknown>;
+
+interface DokumenAdaDenganData extends admin.firestore.DocumentSnapshot<DocumentData> {
+  exists: true;
+}
 
 import { getAdminAuth, getAdminDb, HttpError, verifyRequestUser } from './firebaseAdmin';
 import {
@@ -15,6 +23,16 @@ import {
 } from './p1Validation';
 
 export { asistenIdsOfClass, resolvePraktikumIdKelas, slugPraktikum };
+
+/** Normalisasi daftar asisten dari class data dengan fallback ke asistenId legacy. */
+export function normalisasiAsistenIdsOf(data: Record<string, unknown> | undefined): string[] {
+  if (data && data.asistenIds && Array.isArray(data.asistenIds)) {
+    const ids = data.asistenIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+    if (ids.length > 0) return [...new Set(ids)];
+  }
+  const legacy = typeof data?.asistenId === 'string' ? data.asistenId.trim() : '';
+  return legacy ? [legacy] : [];
+};
 
 export const MAKS_BARIS_PER_PERMINTAAN = 50;
 export const MAKS_ASISTEN_KELAS = 2;
@@ -85,12 +103,21 @@ async function kelasYangAda(slug: string, kodes: string[]): Promise<Map<string, 
   const unik = [...new Set(kodes.filter((k) => KODE_KELAS.includes(k)))];
   if (unik.length === 0) return new Map();
   const snaps = await db.getAll(...unik.map((k) => db.collection('classes').doc(`${slug}_${k}`)));
-  return new Map(snaps.filter((s) => s.exists).map((s) => [s.id, s.data() ?? {}]));
+  return new Map<string, DocumentData>(
+    snaps
+      .filter((s: admin.firestore.DocumentSnapshot<DocumentData>) => s.exists)
+      .map((s: admin.firestore.DocumentSnapshot<DocumentData>) => [s.id, s.data() ?? {}]),
+  );
 }
 
 // ── SRS-40: import akun praktikan ─────────────────────────────────────────────
 
 type BarisPraktikan = { nama: string; nim: string; email: string; password: string; kelas: string };
+
+interface BarisAsprak {
+  email: string;
+  kelas: string;
+}
 
 function masalahPraktikan(d: BarisPraktikan): string[] {
   const m: string[] = [];
@@ -173,7 +200,7 @@ export async function importPraktikan(body: Record<string, unknown>): Promise<Ha
 
 export async function distribusiAsprak(body: Record<string, unknown>): Promise<HasilBaris[]> {
   const slug = bacaSlug(body);
-  const rows = bacaRows(body).map((x) => ({ email: teks(x.email).toLowerCase(), kelas: teks(x.kelas).toUpperCase() }));
+  const rows: BarisAsprak[] = bacaRows(body).map((x) => ({ email: teks(x.email).toLowerCase(), kelas: teks(x.kelas).toUpperCase() }));
   const db = getAdminDb();
   const results: HasilBaris[] = [];
 
@@ -197,10 +224,10 @@ export async function distribusiAsprak(body: Record<string, unknown>): Promise<H
     }
     const ref = db.collection('classes').doc(`${slug}_${d.kelas}`);
     try {
-      const alasan = await db.runTransaction(async (tx) => {
+      const alasan: string | null = await db.runTransaction(async (tx: admin.firestore.Transaction): Promise<string | null> => {
         const snap = await tx.get(ref);
         if (!snap.exists) return `Kelas ${d.kelas} belum dibuat`;
-        const ids = asistenIdsOfClass(snap.data());
+        const ids = normalisasiAsistenIdsOf(snap.data());
         if (ids.includes(asprak.id)) return `Sudah menjadi Asprak Kelas ${d.kelas}`;
         if (ids.length >= MAKS_ASISTEN_KELAS) return `Kelas ${d.kelas} sudah punya ${MAKS_ASISTEN_KELAS} Asprak`;
         tx.update(ref, {
@@ -221,8 +248,21 @@ export async function distribusiAsprak(body: Record<string, unknown>): Promise<H
 
 // ── SRS-41: pindah anggota antar kelas ────────────────────────────────────────
 
+type JenisAnggota = 'asprak' | 'praktikan';
+
+interface PembaruanAsistenKelas {
+  asistenIds: string[];
+  asistenId?: string;
+}
+
+interface DataPesertaKelas {
+  nama: unknown;
+  nim: string;
+  ditambahkanPada: unknown;
+}
+
 export async function pindahAnggota(body: Record<string, unknown>): Promise<HasilBaris[]> {
-  const jenis = body.jenis === 'asprak' ? 'asprak' : body.jenis === 'praktikan' ? 'praktikan' : null;
+  const jenis: JenisAnggota | null = body.jenis === 'asprak' ? 'asprak' : body.jenis === 'praktikan' ? 'praktikan' : null;
   const dariId = teks(body.dariKelasId);
   const keId = teks(body.keKelasId);
   const uids = Array.isArray(body.uids) ? body.uids.map(teks).filter(Boolean) : [];
@@ -242,7 +282,7 @@ export async function pindahAnggota(body: Record<string, unknown>): Promise<Hasi
   for (const uid of uids) {
     try {
       // Satu transaksi per anggota: keluar dari asal & masuk tujuan selalu terjadi bersamaan.
-      const alasan = await db.runTransaction(async (tx) => {
+      const alasan: string | null = await db.runTransaction(async (tx: admin.firestore.Transaction) => {
         const [asal, tujuan] = await Promise.all([tx.get(asalRef), tx.get(tujuanRef)]);
         if (!asal.exists || !tujuan.exists) return 'Kelas asal atau tujuan tidak ditemukan';
         const asalPraktikumId = resolvePraktikumIdKelas(dariId, asal.data());
@@ -253,18 +293,18 @@ export async function pindahAnggota(body: Record<string, unknown>): Promise<Hasi
         if (asalPraktikumId !== tujuanPraktikumId) return 'Kelas asal dan tujuan beda mata kuliah';
 
         if (jenis === 'asprak') {
-          const asalIds = asistenIdsOfClass(asal.data());
-          const tujuanIds = asistenIdsOfClass(tujuan.data());
+          const asalIds = normalisasiAsistenIdsOf(asal.data());
+          const tujuanIds = normalisasiAsistenIdsOf(tujuan.data());
           if (!asalIds.includes(uid)) return 'Bukan Asprak di kelas asal';
           if (tujuanIds.includes(uid)) return 'Sudah ada di kelas tujuan';
           if (tujuanIds.length >= MAKS_ASISTEN_KELAS) return 'Kuota Asprak kelas tujuan penuh';
           const sisaAsalIds = asalIds.filter((id) => id !== uid);
           const baruTujuanIds = [...tujuanIds, uid];
-          const asalUpdate: Record<string, unknown> = { asistenIds: sisaAsalIds };
+          const asalUpdate: PembaruanAsistenKelas = { asistenIds: sisaAsalIds };
           if (asal.get('asistenId') === uid) {
             asalUpdate.asistenId = sisaAsalIds[0] ?? '';
           }
-          const tujuanUpdate: Record<string, unknown> = { asistenIds: baruTujuanIds };
+          const tujuanUpdate: PembaruanAsistenKelas = { asistenIds: baruTujuanIds };
           if (!tujuan.get('asistenId')) {
             tujuanUpdate.asistenId = baruTujuanIds[0] ?? uid;
           }
@@ -283,11 +323,12 @@ export async function pindahAnggota(body: Record<string, unknown>): Promise<Hasi
         tx.update(tujuanRef, { pesertaIds: FieldValue.arrayUnion(uid) });
         tx.update(userRef, { kelasIds: [...kelasIds.filter((k) => k !== dariId), keId] });
         tx.delete(asalRef.collection('peserta').doc(uid));
-        tx.set(tujuanRef.collection('peserta').doc(uid), {
+        const dataPeserta: DataPesertaKelas = {
           nama: user.get('nama') ?? '',
           nim: String(user.get('nim') ?? ''),
           ditambahkanPada: FieldValue.serverTimestamp(),
-        });
+        };
+        tx.set(tujuanRef.collection('peserta').doc(uid), dataPeserta);
         return null;
       });
       results.push(alasan ? { key: uid, status: 'failed', reason: alasan } : { key: uid, status: 'success' });
@@ -309,14 +350,14 @@ export async function anggotaKelas(kelasId: string, jenis: 'praktikan' | 'asprak
   const kelas = await db.collection('classes').doc(kelasId).get();
   if (!kelas.exists) throw new HttpError(404, 'distribusi/kelas-not-found', 'Kelas tidak ditemukan.');
   const ids: string[] =
-    jenis === 'praktikan' ? (kelas.get('pesertaIds') ?? []) : asistenIdsOfClass(kelas.data());
+    jenis === 'praktikan' ? (kelas.get('pesertaIds') ?? []) : normalisasiAsistenIdsOf(kelas.data());
   if (ids.length === 0) return [];
   const snaps = await db.getAll(...ids.map((id) => db.collection('users').doc(id)));
   return snaps
-    .map((s) => ({
+    .map((s: { id: string; get(fieldPath: string): unknown }) => ({
       uid: s.id,
       nama: String(s.get('nama') ?? (jenis === 'asprak' ? 'Asprak' : 'Praktikan')),
       sub: jenis === 'praktikan' ? `NIM ${s.get('nim') ?? '-'}` : String(s.get('email') ?? 'Asprak'),
     }))
-    .sort((a, b) => a.nama.localeCompare(b.nama));
+    .sort((a: Anggota, b: Anggota) => a.nama.localeCompare(b.nama));
 }
