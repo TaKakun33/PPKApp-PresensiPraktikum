@@ -15,15 +15,15 @@ import { Angka, BarisHasil, Chip, Kartu, gaya } from '../components/distribusi/D
 import { colors, layout } from '../constants/theme';
 import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import type { ClassDoc } from '../lib/types';
-import { getDaftarPraktikum, getNamaPengguna, subscribePeserta } from '../services/classService';
+import { getDaftarPraktikum } from '../services/classService';
 import {
+  ambilAnggota,
   ambilKelasPraktikum,
   pindahAnggota,
+  type Anggota,
   type HasilProses,
   type JenisAnggota,
 } from '../services/labDistributionService';
-
-type Anggota = { uid: string; nama: string; sub: string };
 
 function labelKelas(k: ClassDoc): string {
   return k.kode ? `Kelas ${k.kode}` : k.namaKelas || k.id;
@@ -69,38 +69,21 @@ export default function PindahAnggotaScreen() {
   const asal = kelas?.find((k) => k.id === asalId) ?? null;
   const tujuan = kelas?.find((k) => k.id === tujuanId) ?? null;
 
-  // Anggota kelas asal: praktikan lewat profil peserta, Asprak lewat nama pengguna.
+  // Anggota kelas asal dibaca lewat backend (Aslab tidak punya izin baca users/peserta di rules).
+  const [errorAnggota, setErrorAnggota] = useState<string | null>(null);
   useEffect(() => {
     if (!asal) return;
     let aktif = true;
-    if (jenis === 'praktikan') {
-      const berhenti = subscribePeserta(
-        asal.pesertaIds,
-        (list) => {
-          if (!aktif) return;
-          setAnggota(
-            list
-              .map((p) => ({ uid: p.id, nama: p.nama, sub: `NIM ${p.nim ?? '-'}` }))
-              .sort((a, b) => a.nama.localeCompare(b.nama)),
-          );
-        },
-        () => {
-          if (aktif) setAnggota([]);
-        },
-      );
-      return () => {
-        aktif = false;
-        berhenti();
-      };
-    }
-    Promise.all(
-      asal.asistenIds.map(async (uid) => ({ uid, nama: (await getNamaPengguna(uid)) ?? 'Asprak', sub: 'Asprak' })),
-    )
+    ambilAnggota(asal.id, jenis)
       .then((list) => {
-        if (aktif) setAnggota(list);
+        if (!aktif) return;
+        setAnggota(list);
+        setErrorAnggota(null);
       })
-      .catch(() => {
-        if (aktif) setAnggota([]);
+      .catch((e) => {
+        if (!aktif) return;
+        setAnggota([]);
+        setErrorAnggota((e as Error)?.message ?? 'Daftar anggota tidak dapat dimuat.');
       });
     return () => {
       aktif = false;
@@ -343,9 +326,9 @@ export default function PindahAnggotaScreen() {
               </Kartu>
             ) : null}
 
-            {errorKirim ? (
+            {errorKirim || errorAnggota ? (
               <Kartu error>
-                <Text style={gaya.teksError}>{errorKirim}</Text>
+                <Text style={gaya.teksError}>{errorKirim ?? errorAnggota}</Text>
               </Kartu>
             ) : null}
           </View>

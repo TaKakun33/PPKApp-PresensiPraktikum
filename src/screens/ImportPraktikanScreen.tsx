@@ -374,8 +374,7 @@ export default function ImportPraktikanScreen() {
         message={
           `${siapKirim.length} akun praktikan akan dibuat untuk ${praktikum} dan ditempatkan sesuai kelasnya. ` +
           `${ringkasan?.ditolak ?? 0} baris ditolak tidak diproses.\n\n` +
-          'Akun dibuat satu per satu (±1–2 detik per akun). Firebase membatasi ±100 akun per jam; ' +
-          'baris yang melewati batas bisa diulang nanti.'
+          'Akun dibuat oleh server per 25 baris. Baris yang gagal bisa diulang dari layar hasil.'
         }
         confirmLabel="Buat Akun"
         onConfirm={kirim}
