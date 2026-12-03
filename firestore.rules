@@ -844,6 +844,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // enrollments (Aturan 1 praktikan = 1 kelas per mata kuliah: enrollments/{praktikumId}_{uid})
+    // Dikelola 100% oleh backend Admin SDK (/api/distribusi/*) dalam transaksi bersama pesertaIds/kelasIds.
+    match /enrollments/{enrollmentId} {
+      allow read: if signedIn() && (
+        (isPraktikan() && resource.data.userId == request.auth.uid)
+        || isAsisten()
+        || isAslab()
+      );
+      allow write: if false;
+    }
+
     // Default: tolak koleksi lain
     match /{document=**} {
       allow read, write: if false;
