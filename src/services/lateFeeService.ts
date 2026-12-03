@@ -12,25 +12,20 @@
  * 5. Integritas status hadir: dokumen denda berada di koleksi terpisah (`lateFees`) dan
  *    pembayaran denda di kemudian hari TIDAK PERNAH mengubah dokumen `attendances`.
  */
+import { getIdToken } from '@react-native-firebase/auth';
 import {
   collection,
-  doc,
-  getDoc,
   onSnapshot,
   query,
-  runTransaction,
-  serverTimestamp,
-  Timestamp,
   where,
   type DocumentSnapshot,
   type FirestoreError,
   type QuerySnapshot,
 } from '@react-native-firebase/firestore';
 
-import { STATUS_IZIN } from '../lib/constants';
-import { db } from '../lib/firebase';
-import type { Attendance, LeaveRequest, Session } from '../lib/types';
-import { waktuWib } from './jadwalService';
+import { auth, db } from '../lib/firebase';
+import type { Session } from '../lib/types';
+import { getLab, waktuWib } from './jadwalService';
 import { getErrorCode, withTimeout } from './serviceUtils';
 
 export const LATE_FEES_COLLECTION = 'lateFees';
@@ -39,7 +34,8 @@ export const DEFAULT_GRACE_PERIOD_MINUTES = 15;
 export const DEFAULT_LATE_FEE_AMOUNT = 5000;
 export const LATE_FEE_CURRENCY = 'IDR' as const;
 
-const LATE_FEE_TIMEOUT_MS = 10000;
+const LATE_FEE_TIMEOUT_MS = 12000;
+const PAYMENT_API_BASE = (process.env.EXPO_PUBLIC_PAYMENT_API_URL ?? '').trim().replace(/\/+$/, '');
 
 export type LateFeeStatus = 'unpaid' | 'pending' | 'paid' | 'waived';
 
@@ -214,31 +210,36 @@ function normalizeConfig(
 }
 
 /**
- * Ambil konfigurasi grace period dan nominal denda tetap.
- * Membaca dari `settings/lateFee` bila tersedia; jatuh ke nilai default bila belum ada atau ditolak rules.
+ * Ambil konfigurasi grace period dan nominal denda tetap untuk tampilan/kalkulasi bantu.
+ * Prioritas: `labs/{labKode}.graceMenit` (dikelola Aslab) -> override sesi -> default 15 menit.
+ * Penetapan nominal akhir saat pembuatan tagihan tetap 100% dilakukan oleh backend Admin SDK.
  */
 export async function getLateFeeConfig(
   session?: Partial<Session & { gracePeriodMinutes?: number; lateFeeAmount?: number }>,
   override?: Partial<LateFeeConfig>,
 ): Promise<LateFeeConfig> {
-  const sessionOverride: Partial<LateFeeConfig> = {
+  let labGrace: number | undefined;
+  if (session?.labKode) {
+    try {
+      const lab = await withTimeout(getLab(session.labKode), 4000);
+      if (typeof lab?.graceMenit === 'number' && Number.isFinite(lab.graceMenit) && lab.graceMenit >= 0) {
+        labGrace = lab.graceMenit;
+      }
+    } catch {
+      // Fallback ke override sesi / default
+    }
+  }
+
+  const resolvedOverride: Partial<LateFeeConfig> = {
     ...(typeof session?.gracePeriodMinutes === 'number'
       ? { gracePeriodMinutes: session.gracePeriodMinutes }
       : {}),
+    ...(typeof labGrace === 'number' ? { gracePeriodMinutes: labGrace } : {}),
     ...(typeof session?.lateFeeAmount === 'number' ? { amount: session.lateFeeAmount } : {}),
     ...override,
   };
 
-  try {
-    const snap = await withTimeout(
-      getDoc(doc(db, 'settings', LATE_FEE_SETTINGS_DOC)),
-      4000,
-    );
-    const data = snap.exists() ? (snap.data() as Partial<LateFeeConfig> | undefined) : undefined;
-    return normalizeConfig(data, sessionOverride);
-  } catch {
-    return normalizeConfig(undefined, sessionOverride);
-  }
+  return normalizeConfig(undefined, resolvedOverride);
 }
 
 function mapInvoice(snap: DocumentSnapshot): LateFeeInvoice {
@@ -276,132 +277,80 @@ function mapInvoice(snap: DocumentSnapshot): LateFeeInvoice {
 
 /**
  * Evaluasi keterlambatan berbasis server timestamp pada `attendances/{sessionId}_{userId}`
- * dan bentuk invoice denda secara idempoten (tepat satu dokumen `lateFees/{sessionId}_{userId}`).
+ * melalui backend tepercaya (`POST /api/late-fees/evaluate`, Admin SDK).
  *
- * Aman dipanggil ulang (retry): jika dokumen invoice sudah ada, mengembalikan dokumen tersebut
- * tanpa membuat duplikat. Jika praktikan memiliki izin berstatus `diterima`, bebas denda.
+ * Klien tidak pernah menulis dokumen `lateFees` secara langsung (diblokir `firestore.rules`)
+ * sehingga nominal, grace period, kepemilikan, dan bukti presensi terlambat 100% dikunci di server.
  */
 export async function evaluateAndCreateLateFee(params: {
   sessionId: string;
   userId: string;
   configOverride?: Partial<LateFeeConfig>;
 }): Promise<LateFeeEvaluationResult> {
-  const { sessionId, userId, configOverride } = params;
+  const { sessionId, userId } = params;
   if (!sessionId || !userId) {
     return { status: 'skipped_error', invoice: null, message: 'Parameter sessionId dan userId wajib diisi.' };
   }
 
-  const docId = lateFeeDocId(sessionId, userId);
-  const sessionRef = doc(db, 'sessions', sessionId);
-  const attendanceRef = doc(db, 'attendances', docId);
-  const leaveRef = doc(db, 'leaveRequests', docId);
-  const invoiceRef = doc(db, LATE_FEES_COLLECTION, docId);
+  if (!PAYMENT_API_BASE) {
+    return {
+      status: 'skipped_error',
+      invoice: null,
+      message: 'URL backend pembayaran (EXPO_PUBLIC_PAYMENT_API_URL) belum diatur.',
+    };
+  }
 
   try {
-    const preSessionSnap = await withTimeout(getDoc(sessionRef), LATE_FEE_TIMEOUT_MS);
-    const preSession = preSessionSnap.exists()
-      ? ({ id: preSessionSnap.id, ...(preSessionSnap.data() ?? {}) } as Session)
-      : undefined;
-    const config = await getLateFeeConfig(preSession, configOverride);
-
-    return await withTimeout(
-      runTransaction(db, async (tx: any): Promise<LateFeeEvaluationResult> => {
-        const txSessionSnap = await tx.get(sessionRef);
-        const txAttSnap = await tx.get(attendanceRef);
-        const txLeaveSnap = await tx.get(leaveRef);
-        const txInvoiceSnap = await tx.get(invoiceRef);
-
-        if (!txAttSnap.exists()) {
-          return { status: 'attendance_missing', invoice: null };
-        }
-
-        // Aturan izin (excused absence): izin diterima = bebas denda.
-        if (txLeaveSnap.exists()) {
-          const leaveData = txLeaveSnap.data() as Partial<LeaveRequest> | undefined;
-          if (leaveData?.status === STATUS_IZIN.DITERIMA) {
-            return { status: 'exempt_excused', invoice: null };
-          }
-        }
-
-        // Idempotency: bila invoice sudah pernah dibuat, kembalikan langsung tanpa menimpa.
-        if (txInvoiceSnap.exists()) {
-          return { status: 'already_exists', invoice: mapInvoice(txInvoiceSnap) };
-        }
-
-        if (!txSessionSnap.exists()) {
-          return { status: 'skipped_error', invoice: null, message: 'Sesi tidak ditemukan.' };
-        }
-
-        const sesi = { id: txSessionSnap.id, ...(txSessionSnap.data() ?? {}) } as Session;
-        const att = txAttSnap.data() as Partial<Attendance> & { checkedInAt?: unknown };
-        const serverAttendedAt = att.waktuHadir ?? att.checkedInAt ?? null;
-
-        const calculation = calculateLateness({
-          tanggal: sesi.tanggal,
-          waktuMulai: sesi.waktuMulai,
-          attendedAt: serverAttendedAt,
-          gracePeriodMinutes: config.gracePeriodMinutes,
-        });
-
-        if (!calculation.valid || !calculation.isLate) {
-          return { status: 'on_time', invoice: null, calculation };
-        }
-
-        const nowServer = serverTimestamp();
-        const attendedAtStored =
-          serverAttendedAt instanceof Timestamp
-            ? serverAttendedAt
-            : Timestamp.fromMillis(calculation.attendedAtMs);
-
-        const payload = {
-          invoiceNumber: formatLateFeeInvoiceNumber(sessionId, userId),
-          eventType: 'late_attendance' as const,
-          sessionId,
-          kelasId: sesi.kelasId ?? att.kelasId ?? '',
-          labKode: sesi.labKode ?? null,
-          praktikum: sesi.praktikum ?? '',
-          ruangan: sesi.ruangan ?? '',
-          tanggalSesi: sesi.tanggal ?? '',
-          waktuMulaiSesi: sesi.waktuMulai ?? '',
-          userId,
-          nama: att.nama ?? '',
-          nim: att.nim ?? '',
-          sessionStartMs: calculation.sessionStartMs,
-          gracePeriodMinutes: config.gracePeriodMinutes,
-          attendedAt: attendedAtStored,
-          attendedAtMs: calculation.attendedAtMs,
-          lateMinutes: calculation.lateMinutes,
-          minutesPastGrace: calculation.minutesPastGrace,
-          amount: config.amount,
-          currency: LATE_FEE_CURRENCY,
-          status: 'unpaid' as LateFeeStatus,
-          attendanceStatus: 'hadir' as const,
-          paymentOrderId: null,
-          paidAt: null,
-          createdAt: nowServer,
-          updatedAt: nowServer,
-        };
-
-        tx.set(invoiceRef, payload);
-
-        return {
-          status: 'created',
-          invoice: {
-            id: docId,
-            ...payload,
-          },
-        };
+    const user = auth.currentUser;
+    if (!user) {
+      return { status: 'skipped_error', invoice: null, message: 'Sesi login tidak aktif.' };
+    }
+    const token = await withTimeout(getIdToken(user), 8000);
+    const response = await withTimeout(
+      fetch(`${PAYMENT_API_BASE}/api/late-fees/evaluate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ sessionId, userId }),
       }),
       LATE_FEE_TIMEOUT_MS,
     );
+
+    const body = (await response.json().catch(() => null)) as
+      | ({ ok?: boolean; message?: string } & Partial<LateFeeEvaluationResult>)
+      | null;
+
+    if (!response.ok || !body?.ok || !body.status) {
+      return {
+        status: 'skipped_error',
+        invoice: null,
+        message: body?.message || 'Gagal mengevaluasi denda keterlambatan di server.',
+      };
+    }
+
+    if (body.status === 'created' || body.status === 'already_exists') {
+      if (body.invoice) {
+        return { status: body.status, invoice: body.invoice };
+      }
+    }
+    if (body.status === 'on_time' && 'calculation' in body && body.calculation) {
+      return { status: 'on_time', invoice: null, calculation: body.calculation };
+    }
+    if (body.status === 'exempt_excused' || body.status === 'attendance_missing') {
+      return { status: body.status, invoice: null };
+    }
+
+    return {
+      status: 'skipped_error',
+      invoice: null,
+      message: 'Respons evaluasi denda dari server tidak dikenali.',
+    };
   } catch (error) {
-    const code = getErrorCode(error);
     const message =
-      code === 'firestore/permission-denied'
-        ? 'Akses penulisan denda belum diaktifkan di aturan Firestore.'
-        : error instanceof Error
-          ? error.message
-          : 'Gagal mengevaluasi denda keterlambatan.';
+      error instanceof Error ? error.message : 'Gagal mengevaluasi denda keterlambatan.';
     return { status: 'skipped_error', invoice: null, message };
   }
 }
