@@ -465,7 +465,13 @@ function ModalUbah({
             />
             <View>
               <Isian label="Password awal" value={d.password} onChange={(v) => ubah('password', v)} secure={!lihatPassword} />
-              <Pressable onPress={() => setLihatPassword((x) => !x)} hitSlop={8} style={styles.lihat}>
+              <Pressable
+                onPress={() => setLihatPassword((x) => !x)}
+                hitSlop={8}
+                style={styles.lihat}
+                accessibilityRole="button"
+                accessibilityLabel={lihatPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+              >
                 <Text style={gaya.caption}>{lihatPassword ? 'Sembunyikan' : 'Tampilkan'} password</Text>
               </Pressable>
             </View>
