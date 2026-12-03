@@ -1,12 +1,12 @@
 // SRS-40 & SRS-41 — Menu Distribusi (Programmer 2). Tiga pintu masuk TERPISAH sesuai dokumen Sprint 4:
 // import akun praktikan, distribusi Asprak (akun yang sudah ada), dan pemindahan anggota antar kelas.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Stack, router, type Href } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { gaya } from '../components/distribusi/DistribusiUI';
-import { colors, layout } from '../constants/theme';
+import { colors, layout, text } from '../constants/theme';
 
 const MENU: { href: Href; icon: keyof typeof Ionicons.glyphMap; judul: string; isi: string }[] = [
   {
@@ -32,8 +32,17 @@ const MENU: { href: Href; icon: keyof typeof Ionicons.glyphMap; judul: string; i
 export default function LabDistributionScreen() {
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
-      <Stack.Screen options={{ headerShown: true, title: 'Distribusi' }} />
+    // Tab Aslab: judul di dalam konten (sama dengan tab Dashboard & Lab); ruang bawah untuk tab bar mengambang.
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16, paddingBottom: layout.tabBarSpace }]}
+    >
+      <View style={styles.header}>
+        <Text style={styles.title} accessibilityRole="header">
+          Distribusi
+        </Text>
+        <Text style={styles.subtitle}>Kelola praktikan dan Asprak di setiap kelas praktikum.</Text>
+      </View>
       {MENU.map((m) => (
         <Pressable
           key={m.judul}
@@ -58,7 +67,10 @@ export default function LabDistributionScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: layout.screenPadding, paddingTop: 8, gap: 12 },
+  content: { paddingHorizontal: layout.screenPadding, gap: 12 },
+  header: { gap: 6, marginBottom: 4 },
+  title: { ...text.screenTitle, fontSize: 22 },
+  subtitle: { ...text.body, lineHeight: 20 },
   menu: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   ikon: {
     width: 44,
