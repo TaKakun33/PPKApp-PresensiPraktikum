@@ -22,9 +22,17 @@ export const STATUS_LABEL: Record<StatusSesi, string> = {
   ditutup: "Ditutup",
 };
 
-// Kelas praktikum yang tersedia (evaluasi Sprint 2: Kelas A–E).
-export const KODE_KELAS = ["A", "B", "C", "D", "E"] as const;
-export type KodeKelas = (typeof KODE_KELAS)[number];
+// Kelas praktikum preset (mendukung format roster A1–F2 dan format lama A–E).
+export const KODE_KELAS = [
+  "A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2", "E1", "E2", "F1", "F2",
+  "A", "B", "C", "D", "E",
+] as const;
+export const POLA_KODE_KELAS = /^[A-Z][0-9]?$/;
+export type KodeKelas = string;
+
+export function kodeKelasValid(kode: string): boolean {
+  return POLA_KODE_KELAS.test(kode.trim().toUpperCase());
+}
 
 // Maksimal asisten pengampu per kelas (pembuat + satu partner).
 export const MAKS_ASISTEN_KELAS = 2;
