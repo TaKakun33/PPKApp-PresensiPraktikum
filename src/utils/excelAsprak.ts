@@ -4,11 +4,11 @@
 // email yang tidak terdaftar / bukan Asprak (hasil tampil per baris).
 import { MAKS_ASISTEN_KELAS } from '../lib/constants';
 import {
-  KODE_KELAS_VALID,
   POLA_EMAIL,
   bacaSheetPertama,
   bacaTabel,
   buatXlsx,
+  kodeKelasValid,
   type KeputusanBaris,
 } from './excelPraktikan';
 
@@ -39,7 +39,7 @@ export function masalahAsprak(d: DataAsprak): string[] {
   if (!d.email) m.push('Email kosong');
   else if (!POLA_EMAIL.test(d.email)) m.push('Format email tidak valid');
   if (!d.kelas) m.push('Kelas kosong');
-  else if (!(KODE_KELAS_VALID as readonly string[]).includes(d.kelas)) m.push('Kelas harus A–E');
+  else if (!kodeKelasValid(d.kelas)) m.push('Kode kelas tidak valid (contoh: A1–F2 atau A–E)');
   return m;
 }
 
@@ -71,7 +71,7 @@ export function validasiAsprak(baris: BarisAsprak[]): BarisAsprak[] {
 /** Template unduhan Asprak: header + contoh FIKTIF. */
 export function buatTemplateAsprak(): Uint8Array {
   return buatXlsx(
-    [[...KOLOM_ASPRAK], ['asprak.satu@example.com', 'A'], ['asprak.dua@example.com', 'B']],
+    [[...KOLOM_ASPRAK], ['asprak.satu@example.com', 'A1'], ['asprak.dua@example.com', 'B1']],
     'Asprak',
   );
 }
