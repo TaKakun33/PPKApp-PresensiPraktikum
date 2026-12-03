@@ -28,7 +28,7 @@ import {
   resetPresensi,
   subscribeKodePresensi,
 } from '../services/attendanceService';
-import { subscribeClass, subscribePeserta } from '../services/classService';
+import { subscribeClass, subscribePesertaKelas } from '../services/classService';
 import {
   closeSession,
   labelTanggal,
@@ -167,15 +167,15 @@ export default function ManualAttendanceScreen() {
   const pesertaKey = `${kelasId ?? ''}:${pesertaIds.join(',')}`;
 
   useEffect(() => {
-    if (pesertaIds.length === 0) return;
-    return subscribePeserta(
-      pesertaIds,
+    if (!kelasId || pesertaIds.length === 0) return;
+    return subscribePesertaKelas(
+      kelasId,
       (items) => setPesertaState({ key: pesertaKey, items }),
       () => setPesertaState({ key: pesertaKey, items: [] })
     );
     // pesertaKey sudah mewakili isi pesertaIds.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pesertaKey]);
+  }, [kelasId, pesertaKey]);
 
   useEffect(() => {
     if (!profileId || role !== 'asisten') return;
