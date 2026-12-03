@@ -166,6 +166,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
 
+          // Akun ditangguhkan Aslab: keluarkan segera (juga untuk sesi yang sedang terbuka).
+          if (data.suspended === true) {
+            stopProfile();
+            setProfileError(null);
+            setState({ status: 'unauthenticated' });
+            setAuthError('Akun kamu ditangguhkan oleh Aslab. Hubungi Aslab untuk mengaktifkannya kembali.');
+            signOutUser().catch(() => {});
+            return;
+          }
+
           clearTimer();
           setAuthError(null);
           setProfileError(null);

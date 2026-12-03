@@ -34,3 +34,12 @@ npm run dev
      `https://ppkapp-payment.vercel.app/api/payments/webhook`
    - Di `.env` root aplikasi Expo, isi:
      `EXPO_PUBLIC_PAYMENT_API_URL=https://ppkapp-payment.vercel.app`
+
+## Kelola Pengguna (Aslab)
+
+Hanya role `aslab`; target hanya akun `asisten` / `praktikan`.
+
+- `GET    /api/users` — daftar Asprak & praktikan.
+- `POST   /api/users/suspend` `{ uid, suspended }` — tangguhkan / aktifkan (Auth `disabled` + `users.suspended`).
+- `DELETE /api/users` `{ uid }` — hapus permanen: akun Firebase Auth, profil, `nimIndex`, keanggotaan kelas,
+  `enrollments`, `pushTokens`, notifikasi. Riwayat presensi/izin/denda tetap disimpan sebagai arsip.

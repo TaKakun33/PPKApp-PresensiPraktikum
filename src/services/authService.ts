@@ -84,7 +84,7 @@ export function getAuthErrorMessage(e: unknown, fallback = 'Terjadi kesalahan. C
     case 'auth/invalid-credential':
       return 'Email atau password salah.';
     case 'auth/user-disabled':
-      return 'Akun ini dinonaktifkan. Hubungi admin.';
+      return 'Akun ini ditangguhkan. Hubungi Aslab untuk mengaktifkannya kembali.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan. Coba lagi nanti.';
     case 'auth/email-already-in-use':
