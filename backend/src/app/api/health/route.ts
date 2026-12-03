@@ -17,6 +17,19 @@ export async function GET() {
       process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() ||
         (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY),
     ),
+    routes: [
+      'GET /api/health',
+      'POST /api/distribusi/import-praktikan',
+      'POST /api/distribusi/asprak',
+      'POST /api/distribusi/pindah',
+      'GET /api/distribusi/anggota',
+      'POST /api/late-fees/evaluate',
+      'POST /api/late-fees/notify',
+      'POST /api/payments/create',
+      'POST /api/payments/webhook',
+      'POST /api/payments/sync',
+      'POST /api/notifications/send',
+    ],
     timestamp: new Date().toISOString(),
   });
 }
