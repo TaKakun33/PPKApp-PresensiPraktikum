@@ -27,6 +27,7 @@ import {
   type FirestoreError,
   type Query,
   type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from '@react-native-firebase/firestore';
 
 import { KODE_KELAS, MAKS_ASISTEN_KELAS, type KodeKelas } from '../lib/constants';
@@ -401,6 +402,36 @@ export async function deleteClass(cls: ClassDoc): Promise<void> {
 // PESERTA
 
 /** Real-time listener profil peserta kelas. */
+/** Real-time daftar peserta dari subkoleksi `classes/{kelasId}/peserta` (terbatas pada pengampu kelas). */
+export function subscribePesertaKelas(
+  kelasId: string,
+  onData: (peserta: Profile[]) => void,
+  onError?: (e: Error) => void,
+): () => void {
+  if (!kelasId) {
+    onData([]);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'classes', kelasId, 'peserta'),
+    (snap: QuerySnapshot) => {
+      const list: Profile[] = snap.docs.map((d) => {
+        const data = (d.data() ?? {}) as { nama?: unknown; nim?: unknown };
+        return {
+          id: d.id,
+          nama: typeof data.nama === 'string' ? data.nama : '',
+          nim: data.nim != null && String(data.nim).trim() !== '' ? String(data.nim) : undefined,
+          email: '',
+          role: 'praktikan',
+        };
+      });
+      onData(list);
+    },
+    (err: FirestoreError) => onError?.(err),
+  );
+}
+
+/** Real-time daftar profil peserta kelas (dibaca per dokumen dari pesertaIds; hindari query users). */
 export function subscribePeserta(
   pesertaIds: string[],
   onData: (peserta: Profile[]) => void,
