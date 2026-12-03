@@ -7,6 +7,7 @@ import { createSnapTransaction, generatePaymentOrderId } from '../../../../lib/m
 export const runtime = 'nodejs';
 
 const EXPIRY_MINUTES = 60;
+const PAYMENT_LOCK_MS = 30_000;
 
 export async function OPTIONS() {
   return optionsResponse();
@@ -25,12 +26,8 @@ export async function POST(req: Request) {
 
     const db = getAdminDb();
     const invRef = db.collection('lateFees').doc(invoiceId);
-    const invSnap = await invRef.get();
-    if (!invSnap.exists) {
-      throw new HttpError(404, 'payment/invoice-not-found', 'Tagihan denda tidak ditemukan.');
-    }
 
-    const inv = invSnap.data() as {
+    type InvoiceData = {
       invoiceNumber?: string;
       userId?: string;
       nama?: string;
@@ -47,59 +44,101 @@ export async function POST(req: Request) {
       currency?: string;
       status?: string;
       paymentOrderId?: string | null;
+      paymentLockAt?: Timestamp | null;
     };
 
-    if (inv.userId !== uid) {
-      throw new HttpError(403, 'payment/forbidden', 'Anda tidak berhak mengakses tagihan milik pengguna lain.');
-    }
+    // Transaksi atomik: cegah race condition 2 permintaan paralel membuat 2 order Midtrans untuk 1 tagihan.
+    const gate = await db.runTransaction(async (tx) => {
+      const invSnap = await tx.get(invRef);
+      if (!invSnap.exists) {
+        throw new HttpError(404, 'payment/invoice-not-found', 'Tagihan denda tidak ditemukan.');
+      }
 
-    if (inv.status === 'paid' || inv.status === 'waived') {
-      throw new HttpError(400, 'payment/already-settled', 'Tagihan ini sudah lunas atau telah dibebaskan.');
-    }
+      const inv = (invSnap.data() ?? {}) as InvoiceData;
 
-    // Nominal WAJIB diambil dari database server, tidak pernah dari payload client (SRS-45).
-    const amount = Math.round(Number(inv.amount ?? 0));
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new HttpError(400, 'payment/invalid-amount', 'Nominal tagihan pada database tidak valid.');
-    }
+      if (inv.userId !== uid) {
+        throw new HttpError(403, 'payment/forbidden', 'Anda tidak berhak mengakses tagihan milik pengguna lain.');
+      }
 
-    // Idempotency: gunakan ulang transaksi pending aktif yang belum kedaluwarsa agar tidak membuat order ganda.
-    if (inv.status === 'pending' && inv.paymentOrderId) {
-      const activeSnap = await db.collection('payments').doc(inv.paymentOrderId).get();
-      if (activeSnap.exists) {
-        const active = activeSnap.data() as {
-          status?: string;
-          snapToken?: string;
-          redirectUrl?: string;
-          expiresAt?: Timestamp;
-        };
-        const expiresMs = active.expiresAt?.toMillis?.() ?? 0;
-        if (active.status === 'pending' && active.redirectUrl && expiresMs > Date.now() + 60_000) {
-          return jsonResponse({
-            ok: true,
-            orderId: inv.paymentOrderId,
-            snapToken: active.snapToken ?? null,
-            redirectUrl: active.redirectUrl,
-            reused: true,
-          });
+      if (inv.status === 'paid' || inv.status === 'waived') {
+        throw new HttpError(400, 'payment/already-settled', 'Tagihan ini sudah lunas atau telah dibebaskan.');
+      }
+
+      const amount = Math.round(Number(inv.amount ?? 0));
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new HttpError(400, 'payment/invalid-amount', 'Nominal tagihan pada database tidak valid.');
+      }
+
+      // Idempotency: gunakan ulang transaksi pending aktif yang belum kedaluwarsa agar tidak membuat order ganda.
+      if (inv.status === 'pending' && inv.paymentOrderId) {
+        const activeSnap = await tx.get(db.collection('payments').doc(inv.paymentOrderId));
+        if (activeSnap.exists) {
+          const active = activeSnap.data() as {
+            status?: string;
+            snapToken?: string;
+            redirectUrl?: string;
+            expiresAt?: Timestamp;
+          };
+          const expiresMs = active.expiresAt?.toMillis?.() ?? 0;
+          if (active.status === 'pending' && active.redirectUrl && expiresMs > Date.now() + 60_000) {
+            return {
+              kind: 'reuse' as const,
+              orderId: inv.paymentOrderId,
+              snapToken: active.snapToken ?? null,
+              redirectUrl: active.redirectUrl,
+            };
+          }
         }
       }
+
+      const lockMs = inv.paymentLockAt?.toMillis?.() ?? 0;
+      if (lockMs > 0 && Date.now() - lockMs < PAYMENT_LOCK_MS) {
+        throw new HttpError(
+          409,
+          'payment/in-progress',
+          'Transaksi pembayaran untuk tagihan ini sedang diproses. Tunggu beberapa detik lalu coba lagi.',
+        );
+      }
+
+      tx.update(invRef, {
+        paymentLockAt: Timestamp.now(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return { kind: 'create' as const, inv, amount };
+    });
+
+    if (gate.kind === 'reuse') {
+      return jsonResponse({
+        ok: true,
+        orderId: gate.orderId,
+        snapToken: gate.snapToken,
+        redirectUrl: gate.redirectUrl,
+        reused: true,
+      });
     }
 
+    const { inv, amount } = gate;
     const userSnap = await db.collection('users').doc(uid).get();
     const userData = (userSnap.data() ?? {}) as { nama?: string; email?: string; nim?: string };
 
     const orderId = generatePaymentOrderId('PPK');
     const praktikumLabel = inv.praktikum?.trim() || 'Praktikum';
-    const snap = await createSnapTransaction({
-      orderId,
-      invoiceId,
-      amount,
-      itemName: `Denda Telat ${praktikumLabel}`,
-      customerName: inv.nama || userData.nama || 'Praktikan',
-      customerEmail: userData.email || decoded.email || '',
-      durationMinutes: EXPIRY_MINUTES,
-    });
+    let snap: { token: string; redirectUrl: string };
+    try {
+      snap = await createSnapTransaction({
+        orderId,
+        invoiceId,
+        amount,
+        itemName: `Denda Telat ${praktikumLabel}`,
+        customerName: inv.nama || userData.nama || 'Praktikan',
+        customerEmail: userData.email || decoded.email || '',
+        durationMinutes: EXPIRY_MINUTES,
+      });
+    } catch (snapErr) {
+      await invRef.update({ paymentLockAt: FieldValue.delete() }).catch(() => {});
+      throw snapErr;
+    }
 
     const now = FieldValue.serverTimestamp();
     const expiresAt = Timestamp.fromMillis(Date.now() + EXPIRY_MINUTES * 60_000);
@@ -138,6 +177,7 @@ export async function POST(req: Request) {
     batch.update(invRef, {
       status: 'pending',
       paymentOrderId: orderId,
+      paymentLockAt: FieldValue.delete(),
       updatedAt: now,
     });
 
