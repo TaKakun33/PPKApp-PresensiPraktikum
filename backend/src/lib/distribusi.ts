@@ -14,6 +14,7 @@ import {
   aslabBerwenangAtasMatkul,
   cariSlotBentrok,
   enrollmentDocId,
+  extractLabCodesFromProfile,
   hariIniWibServer,
   kodeKelasValid,
   normalisasiCakupanMatkulAslab,
@@ -46,8 +47,14 @@ export type AsistenActor = {
 
 export type KelasActor = AslabActor | AsistenActor;
 
-/** Ambil daftar slug mata kuliah tanggung jawab Aslab dari `users/{uid}.praktikumIds` atau fallback `labs.aslabIds`. */
-async function resolveCakupanMatkulAslab(
+/**
+ * Ambil daftar slug mata kuliah tanggung jawab Aslab:
+ * 1. Prioritas utama: `users/{uid}.praktikumIds` (eksplisit per matkul atau `['*']`).
+ * 2. Fallback: lab yang ditugaskan lewat `users/{uid}.labCodes` (dan aliasnya) atau `labs.aslabIds`.
+ *    - Jika lab-lab tersebut menetapkan `mataKuliahIds`, gunakan gabungan slug tersebut.
+ *    - Jika ada lab terdaftar dengan `mataKuliahIds` kosong (ruangan bebas semua matkul), izinkan `['*']`.
+ */
+export async function resolveCakupanMatkulAslab(
   db: Firestore,
   uid: string,
   profilData: DocumentData | undefined,
@@ -55,15 +62,38 @@ async function resolveCakupanMatkulAslab(
   const langsung = normalisasiCakupanMatkulAslab(profilData?.praktikumIds);
   if (langsung.length > 0) return langsung;
 
-  const labsSnap = await db.collection('labs').where('aslabIds', 'array-contains', uid).get();
-  const dariLabs: string[] = [];
-  for (const labDoc of labsSnap.docs) {
-    const mkIds = labDoc.get('mataKuliahIds');
-    if (Array.isArray(mkIds)) {
-      dariLabs.push(...normalisasiCakupanMatkulAslab(mkIds));
+  const labCodes = extractLabCodesFromProfile(profilData as Record<string, unknown> | undefined);
+  const labSnapsByCode =
+    labCodes.length > 0
+      ? await db.getAll(...labCodes.map((kode) => db.collection('labs').doc(kode)))
+      : [];
+  const labsByAslabSnap = await db.collection('labs').where('aslabIds', 'array-contains', uid).get();
+
+  const labDocs = new Map<string, DocumentData>();
+  for (const snap of labSnapsByCode) {
+    if (snap.exists) labDocs.set(snap.id, snap.data() ?? {});
+  }
+  for (const doc of labsByAslabSnap.docs) {
+    labDocs.set(doc.id, doc.data() ?? {});
+  }
+
+  if (labDocs.size === 0) return [];
+
+  const dariLabs = new Set<string>();
+  let adaRuanganBebasMatkul = false;
+
+  for (const data of labDocs.values()) {
+    const mkIds = normalisasiCakupanMatkulAslab(data.mataKuliahIds);
+    const mkNama = mkIds.length > 0 ? mkIds : normalisasiCakupanMatkulAslab(data.mataKuliah);
+    if (mkNama.length === 0) {
+      adaRuanganBebasMatkul = true;
+    } else {
+      for (const slug of mkNama) dariLabs.add(slug);
     }
   }
-  return [...new Set(dariLabs)];
+
+  if (dariLabs.size > 0) return [...dariLabs];
+  return adaRuanganBebasMatkul ? ['*'] : [];
 }
 
 /** Wewenang: token valid + role pemanggil = aslab + muat cakupan mata kuliah tanggung jawabnya. */
