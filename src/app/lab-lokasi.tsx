@@ -3,7 +3,7 @@ import RoleGuard from '../navigation/RoleGuard';
 
 export default function LabLocationRoute() {
   return (
-    <RoleGuard role="asisten">
+    <RoleGuard role="aslab">
       <LabLocationScreen />
     </RoleGuard>
   );
