@@ -15,7 +15,7 @@ export default function HomePage() {
         <li><code>POST /api/distribusi/assign-praktikan</code> — Masukkan praktikan yang sudah punya akun ke kelas via NIM (khusus Aslab)</li>
         <li><code>POST /api/distribusi/asprak</code> — Distribusi Asprak ke kelas dengan cek bentrok jadwal (khusus Aslab)</li>
         <li><code>POST /api/distribusi/pindah</code> — Pindah anggota antar kelas + cek bentrok &amp; sinkron enrollment (khusus Aslab)</li>
-        <li><code>GET /api/distribusi/anggota</code> — Daftar anggota kelas untuk layar pindah anggota (khusus Aslab)</li>
+        <li><code>GET / DELETE /api/distribusi/anggota</code> — Lihat &amp; keluarkan anggota kelas untuk Master Kelas / pindah anggota (khusus Aslab)</li>
         <li><code>POST /api/sessions/close</code> — Tutup sesi &amp; rekonsiliasi otomatis seluruh denda keterlambatan di server</li>
         <li><code>POST /api/late-fees/evaluate</code> — Evaluasi keterlambatan &amp; pembuatan tagihan denda tepercaya</li>
         <li><code>POST /api/late-fees/notify</code> — Kirim notifikasi tagihan denda baru (idempoten)</li>

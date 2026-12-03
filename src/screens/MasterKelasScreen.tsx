@@ -7,6 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { collection, onSnapshot, type FirestoreError } from '@react-native-firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
@@ -32,9 +33,12 @@ import { db } from '../lib/firebase';
 import type { ClassDoc } from '../lib/types';
 import { asistenIdsKelas, labelKelas, pesanFirestore, slugPraktikum } from '../services/classService';
 import {
+  ambilAnggota,
   assignPraktikanExisting,
   buatKelasBackend,
+  hapusAnggotaKelas,
   hapusKelasBackend,
+  type Anggota,
 } from '../services/labDistributionService';
 
 function mapClassDoc(id: string, raw: Record<string, unknown> | undefined): ClassDoc {
@@ -325,6 +329,146 @@ function AssignPraktikanModal({
   );
 }
 
+function PraktikanKelasPanel({ cls }: { cls: ClassDoc }) {
+  const [state, setState] = useState<{ key: string; list: Anggota[] | null; error: string | null }>({
+    key: '',
+    list: null,
+    error: null,
+  });
+  const [removingUid, setRemovingUid] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const pesertaSignature = `${cls.id}:${cls.pesertaIds.join(',')}:${reloadKey}`;
+
+  useEffect(() => {
+    if (cls.pesertaIds.length === 0) return;
+    let aktif = true;
+    ambilAnggota(cls.id, 'praktikan')
+      .then((list) => {
+        if (aktif) setState({ key: pesertaSignature, list, error: null });
+      })
+      .catch((e) => {
+        if (aktif) {
+          setState({
+            key: pesertaSignature,
+            list: [],
+            error: (e as Error)?.message || 'Gagal memuat daftar praktikan.',
+          });
+        }
+      });
+    return () => {
+      aktif = false;
+    };
+  }, [cls.id, cls.pesertaIds.length, pesertaSignature]);
+
+  const anggota =
+    cls.pesertaIds.length === 0
+      ? []
+      : state.key === pesertaSignature
+        ? state.list
+        : null;
+  const error =
+    cls.pesertaIds.length === 0 || state.key !== pesertaSignature ? null : state.error;
+
+  const konfirmasiKeluarkan = (p: Anggota) => {
+    Alert.alert(
+      'Hapus praktikan dari kelas?',
+      `${p.nama} (${p.sub}) akan dikeluarkan dari ${labelKelas(cls)} (${cls.praktikum}). Praktikan ini dapat didaftarkan lagi ke kelas lain setelahnya.`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            setRemovingUid(p.uid);
+            try {
+              await hapusAnggotaKelas({ kelasId: cls.id, uid: p.uid, jenis: 'praktikan' });
+              setState((prev) => ({
+                ...prev,
+                list: prev.list ? prev.list.filter((item) => item.uid !== p.uid) : prev.list,
+              }));
+            } catch (e) {
+              Alert.alert('Gagal menghapus', (e as Error)?.message || 'Praktikan tidak dapat dikeluarkan.');
+            } finally {
+              setRemovingUid(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  return (
+    <View style={styles.pesertaPanel}>
+      <View style={styles.pesertaPanelHeader}>
+        <Text style={styles.pesertaPanelTitle}>Daftar Praktikan ({cls.pesertaIds.length})</Text>
+        <Pressable
+          onPress={() => setReloadKey((k) => k + 1)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Muat ulang daftar praktikan"
+        >
+          <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />
+        </Pressable>
+      </View>
+
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+      {anggota === null ? (
+        <View style={styles.pesertaLoading}>
+          <ActivityIndicator size="small" color={colors.primary} />
+        </View>
+      ) : anggota.length === 0 ? (
+        <Text style={styles.helperText}>Belum ada praktikan di kelas ini.</Text>
+      ) : (
+        <ScrollView
+          style={styles.pesertaScroll}
+          contentContainerStyle={styles.pesertaList}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator
+        >
+          {anggota.map((p) => {
+            const sedangHapus = removingUid === p.uid;
+            return (
+              <View key={p.uid} style={styles.pesertaRow}>
+                <View style={styles.pesertaAvatar}>
+                  <Text style={styles.pesertaInitial}>
+                    {(p.nama || '?').trim().charAt(0).toUpperCase() || '?'}
+                  </Text>
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.pesertaNama} numberOfLines={1}>
+                    {p.nama || 'Tanpa nama'}
+                  </Text>
+                  <Text style={styles.pesertaSub} numberOfLines={1}>
+                    {p.sub}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => konfirmasiKeluarkan(p)}
+                  disabled={sedangHapus}
+                  style={({ pressed }) => [
+                    styles.removePesertaBtn,
+                    pressed && styles.pressed,
+                    sedangHapus && styles.disabled,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hapus ${p.nama} dari ${labelKelas(cls)}`}
+                >
+                  <Ionicons name="trash-outline" size={14} color={colors.danger} />
+                  <Text style={styles.removePesertaText}>
+                    {sedangHapus ? '...' : 'Hapus'}
+                  </Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
 export default function MasterKelasScreen() {
   const { profile } = useAuth();
   const insets = useSafeAreaInsets();
@@ -332,6 +476,7 @@ export default function MasterKelasScreen() {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [filterMatkul, setFilterMatkul] = useState<string>('semua');
+  const [openClassId, setOpenClassId] = useState<string | null>(null);
   const [tambahOpen, setTambahOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState<ClassDoc | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -510,6 +655,7 @@ export default function MasterKelasScreen() {
         }
         renderItem={({ item }) => {
           const sedangHapus = deletingId === item.id;
+          const terbuka = openClassId === item.id;
           return (
             <View style={styles.card}>
               <View style={styles.cardTop}>
@@ -539,14 +685,34 @@ export default function MasterKelasScreen() {
 
               <View style={styles.actions}>
                 <Pressable
-                  onPress={() => setAssignTarget(item)}
+                  onPress={() => setOpenClassId(terbuka ? null : item.id)}
                   style={({ pressed }) => [styles.actionBtn, styles.actionPrimary, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    terbuka
+                      ? `Tutup daftar praktikan ${labelKelas(item)}`
+                      : `Lihat daftar praktikan ${labelKelas(item)}`
+                  }
+                >
+                  <Ionicons
+                    name={terbuka ? 'chevron-up' : 'people-outline'}
+                    size={14}
+                    color={colors.primaryText}
+                  />
+                  <Text style={[styles.actionText, { color: colors.primaryText }]}>
+                    {terbuka ? 'Tutup Praktikan' : 'Lihat Praktikan'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setAssignTarget(item)}
+                  style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
                   accessibilityRole="button"
                   accessibilityLabel={`Masukkan praktikan ke ${labelKelas(item)}`}
                 >
-                  <Ionicons name="person-add-outline" size={14} color={colors.primaryText} />
-                  <Text style={[styles.actionText, { color: colors.primaryText }]}>
-                    + Praktikan (NIM)
+                  <Ionicons name="person-add-outline" size={14} color={colors.text} />
+                  <Text style={[styles.actionText, { color: colors.text }]}>
+                    + Praktikan
                   </Text>
                 </Pressable>
 
@@ -564,10 +730,12 @@ export default function MasterKelasScreen() {
                 >
                   <Ionicons name="trash-outline" size={14} color={colors.danger} />
                   <Text style={[styles.actionText, { color: colors.danger }]}>
-                    {sedangHapus ? 'Menghapus...' : 'Hapus'}
+                    {sedangHapus ? 'Menghapus...' : 'Hapus Kelas'}
                   </Text>
                 </Pressable>
               </View>
+
+              {terbuka ? <PraktikanKelasPanel cls={item} /> : null}
             </View>
           );
         }}
@@ -663,6 +831,60 @@ const styles = StyleSheet.create({
   actionPrimary: { backgroundColor: colors.tint, borderColor: colors.tint },
   actionDanger: { backgroundColor: colors.surface, borderColor: colors.border },
   actionText: { fontSize: 12, fontFamily: font.semibold },
+  pesertaPanel: {
+    marginTop: 4,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    gap: 8,
+  },
+  pesertaPanelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pesertaPanelTitle: {
+    fontSize: 12.5,
+    fontFamily: font.bold,
+    color: colors.secondaryText,
+  },
+  pesertaLoading: { paddingVertical: 12 },
+  pesertaScroll: { maxHeight: 260 },
+  pesertaList: { gap: 4 },
+  pesertaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+  },
+  pesertaAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.tint,
+  },
+  pesertaInitial: { fontSize: 12.5, fontFamily: font.extraBold, color: colors.secondaryText },
+  pesertaNama: { fontSize: 13.5, fontFamily: font.semibold, color: colors.text },
+  pesertaSub: { ...text.caption },
+  removePesertaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerTint,
+  },
+  removePesertaText: {
+    fontSize: 11.5,
+    fontFamily: font.bold,
+    color: colors.danger,
+  },
   pressed: { opacity: 0.8 },
   disabled: { opacity: 0.5 },
   backdrop: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: colors.overlay },

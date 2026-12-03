@@ -923,3 +923,81 @@ export async function anggotaKelas(
     }))
     .sort((a, b) => a.nama.localeCompare(b.nama));
 }
+
+/** Keluarkan satu praktikan atau Asprak dari kelas secara atomik (bersihkan pesertaIds, kelasIds, subkoleksi peserta, dan enrollments). */
+export async function hapusAnggotaKelas(
+  body: Record<string, unknown>,
+  actor: AslabActor,
+): Promise<{ kelasId: string; uid: string; jenis: 'praktikan' | 'asprak' }> {
+  const kelasId = teks(body.kelasId);
+  const uid = teks(body.uid);
+  const jenis = body.jenis === 'asprak' ? 'asprak' : 'praktikan';
+  if (!kelasId || !uid) {
+    throw new HttpError(400, 'distribusi/invalid-params', 'Parameter kelasId dan uid wajib diisi.');
+  }
+
+  const db = getAdminDb();
+  const kelasRef = db.collection('classes').doc(kelasId);
+  const preKelas = await kelasRef.get();
+  if (!preKelas.exists) {
+    throw new HttpError(404, 'distribusi/kelas-not-found', 'Kelas tidak ditemukan.');
+  }
+
+  const praktikumId = resolvePraktikumIdKelas(kelasId, preKelas.data());
+  if (!praktikumId) {
+    throw new HttpError(400, 'distribusi/invalid-praktikum', 'Identitas mata kuliah kelas tidak valid.');
+  }
+  pastikanCakupanAslab(actor, praktikumId);
+
+  await db.runTransaction(async (tx) => {
+    const kelasSnap = await tx.get(kelasRef);
+    if (!kelasSnap.exists) {
+      throw new HttpError(404, 'distribusi/kelas-not-found', 'Kelas tidak ditemukan.');
+    }
+
+    if (jenis === 'asprak') {
+      const asalIds = asistenIdsOfClass(kelasSnap.data());
+      if (!asalIds.includes(uid)) {
+        throw new HttpError(404, 'distribusi/not-member', 'Asprak tidak terdaftar di kelas ini.');
+      }
+      if (asalIds.length <= 1) {
+        throw new HttpError(400, 'distribusi/min-asprak', 'Kelas harus memiliki minimal 1 Asprak.');
+      }
+      const sisa = asalIds.filter((id) => id !== uid);
+      const update: Record<string, unknown> = { asistenIds: sisa };
+      if (kelasSnap.get('asistenId') === uid) {
+        update.asistenId = sisa[0] ?? '';
+      }
+      tx.update(kelasRef, update);
+      return;
+    }
+
+    const pesertaIds: string[] = Array.isArray(kelasSnap.get('pesertaIds')) ? kelasSnap.get('pesertaIds') : [];
+    const userRef = db.collection('users').doc(uid);
+    const pesertaDocRef = kelasRef.collection('peserta').doc(uid);
+    const enrollRef = db.collection('enrollments').doc(enrollmentDocId(praktikumId, uid));
+
+    const [userSnap, pesertaSnap, enrollSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(pesertaDocRef),
+      tx.get(enrollRef),
+    ]);
+
+    if (!pesertaIds.includes(uid) && !pesertaSnap.exists) {
+      throw new HttpError(404, 'distribusi/not-member', 'Praktikan tidak terdaftar di kelas ini.');
+    }
+
+    tx.update(kelasRef, { pesertaIds: FieldValue.arrayRemove(uid) });
+    if (pesertaSnap.exists) {
+      tx.delete(pesertaDocRef);
+    }
+    if (userSnap.exists) {
+      tx.update(userRef, { kelasIds: FieldValue.arrayRemove(kelasId) });
+    }
+    if (enrollSnap.exists && teks(enrollSnap.get('kelasId')) === kelasId) {
+      tx.delete(enrollRef);
+    }
+  });
+
+  return { kelasId, uid, jenis };
+}

@@ -236,6 +236,22 @@ export async function ambilAnggota(kelasId: string, jenis: JenisAnggota): Promis
   }));
 }
 
+/** Keluarkan satu praktikan atau Asprak dari kelas lewat backend Admin SDK (ikut membersihkan enrollments). */
+export async function hapusAnggotaKelas(input: {
+  kelasId: string;
+  uid: string;
+  jenis?: JenisAnggota;
+}): Promise<{ kelasId: string; uid: string; jenis: JenisAnggota }> {
+  return panggil<{ kelasId: string; uid: string; jenis: JenisAnggota }>('/api/distribusi/anggota', {
+    method: 'DELETE',
+    body: {
+      kelasId: input.kelasId,
+      uid: input.uid,
+      jenis: input.jenis ?? 'praktikan',
+    },
+  });
+}
+
 // Data baca (read-only)
 
 /** Semua kelas satu mata kuliah, urut kode A–E. Hanya membaca; tidak menulis apa pun. */

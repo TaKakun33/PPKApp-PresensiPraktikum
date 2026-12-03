@@ -26,6 +26,7 @@ export async function GET() {
       'POST /api/distribusi/asprak',
       'POST /api/distribusi/pindah',
       'GET /api/distribusi/anggota',
+      'DELETE /api/distribusi/anggota',
       'POST /api/sessions/close',
       'POST /api/late-fees/evaluate',
       'POST /api/late-fees/notify',
