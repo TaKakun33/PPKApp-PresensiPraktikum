@@ -14,7 +14,7 @@
 //   Respon: { ok, total, success, failed, results: [{ key, status, reason? }] } (tanpa password).
 // Data dikirim per potongan (maks. 25 baris) supaya progres terlihat dan tidak melewati batas waktu server.
 import { getIdToken } from '@react-native-firebase/auth';
-import { collection, getDocs, query, where } from '@react-native-firebase/firestore';
+import { collection, getDocs, getDocsFromCache, query, where } from '@react-native-firebase/firestore';
 import { File, Paths } from 'expo-file-system';
 
 import { auth, db } from '../lib/firebase';
@@ -224,8 +224,53 @@ export function pindahAnggota(input: {
   );
 }
 
-/** Anggota satu kelas (nama + NIM/email). Lewat backend karena Aslab tidak bisa membaca users via rules. */
+const kodeGalat = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? '');
+
+/**
+ * Praktikan satu kelas dibaca langsung dari classes/{kelasId}/peserta (nama + NIM), sama seperti Asprak.
+ * Kalau server menolak (mis. kuota baca habis), pakai cache lokal supaya daftar yang pernah dimuat tetap tampil.
+ */
+async function ambilPraktikanDariFirestore(kelasId: string): Promise<Anggota[]> {
+  const ref = collection(db, 'classes', kelasId, 'peserta');
+  let snap: Awaited<ReturnType<typeof getDocs>>;
+  try {
+    snap = await getDocs(ref);
+  } catch (e) {
+    // Rules belum mengizinkan Aslab: biarkan pemanggil memakai jalur backend lama.
+    if (kodeGalat(e).includes('permission-denied')) throw e;
+    // Server gagal (kuota habis / offline): coba cache lokal.
+    snap = await getDocsFromCache(ref);
+    // Cache kosong berarti daftar belum pernah dimuat di perangkat ini, jangan tampilkan daftar kosong palsu.
+    if (snap.empty) {
+      if (kodeGalat(e).includes('resource-exhausted')) {
+        throw new ImportError('Kuota baca database hari ini habis dan daftar belum tersimpan di perangkat. Coba lagi setelah kuota direset.');
+      }
+      throw e;
+    }
+  }
+  return snap.docs
+    .map((d) => {
+      const data = (d.data() ?? {}) as { nama?: unknown; nim?: unknown };
+      const nim = data.nim != null && String(data.nim).trim() !== '' ? String(data.nim) : '-';
+      return {
+        uid: d.id,
+        nama: typeof data.nama === 'string' && data.nama !== '' ? data.nama : 'Praktikan',
+        sub: `NIM ${nim}`,
+      };
+    })
+    .sort((a, b) => a.nama.localeCompare(b.nama));
+}
+
+/** Anggota satu kelas (nama + NIM/email). Praktikan dari Firestore (klien); Asprak lewat backend karena butuh email dari users. */
 export async function ambilAnggota(kelasId: string, jenis: JenisAnggota): Promise<Anggota[]> {
+  if (jenis === 'praktikan') {
+    try {
+      return await ambilPraktikanDariFirestore(kelasId);
+    } catch (e) {
+      // Hanya permission-denied (rules belum di-deploy) yang jatuh ke backend; galat lain diteruskan.
+      if (!kodeGalat(e).includes('permission-denied')) throw e;
+    }
+  }
   const q = `kelasId=${encodeURIComponent(kelasId)}&jenis=${jenis}`;
   const json = await panggil<{ anggota?: unknown }>(`/api/distribusi/anggota?${q}`, { method: 'GET' });
   if (!Array.isArray(json.anggota)) throw new ImportError('Respon server tidak dikenali.');

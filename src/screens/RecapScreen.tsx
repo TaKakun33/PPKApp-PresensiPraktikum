@@ -12,7 +12,7 @@ import {
   labelWaktu,
   sesiLupaDitutup,
   subscribeAttendances,
-  subscribeLeaveRequestsForAsisten,
+  subscribeLeaveRequestsForSession,
   subscribeSessions,
 } from '../services/sessionService';
 import EmptyState from '../components/EmptyState';
@@ -225,11 +225,14 @@ export default function RecapScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKelasId, pesertaKey]);
 
-  // Izin milik kelas-kelas asisten ini; yang dipakai hanya yang DITERIMA untuk sesi terpilih.
+  // Izin untuk sesi terpilih saja (yang dipakai hanya yang DITERIMA). Dulu membaca izin semua kelas asisten.
   useEffect(() => {
-    if (!profileId || role !== 'asisten') return;
-    return subscribeLeaveRequestsForAsisten(profileId, setIzinAll, () => setIzinAll([]));
-  }, [profileId, role]);
+    if (!profileId || role !== 'asisten' || !selectedKelasId || !selectedSessionKey) {
+      setIzinAll([]);
+      return;
+    }
+    return subscribeLeaveRequestsForSession(selectedKelasId, selectedSessionKey, setIzinAll, () => setIzinAll([]));
+  }, [profileId, role, selectedKelasId, selectedSessionKey]);
 
   useEffect(() => {
     if (!selectedSessionKey) return;

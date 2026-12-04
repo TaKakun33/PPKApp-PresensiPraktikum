@@ -382,7 +382,28 @@ export function subscribeLateFeesForSession(
   );
 }
 
-/** Real-time listener seluruh invoice denda (atau terfilter per lab/kelas di layanan dashboard). */
+/**
+ * Real-time invoice denda yang sesinya berlangsung pada/setelah `dariTanggal` ("TTTT-BB-HH").
+ * Dipakai Dashboard Aslab: query satu field (`tanggalSesi`) sehingga tidak butuh composite index, dan
+ * riwayat denda semester-semester lama TIDAK ikut terbaca setiap dashboard dibuka.
+ */
+export function subscribeLateFeesSejak(
+  dariTanggal: string,
+  onData: (invoices: LateFeeInvoice[]) => void,
+  onError?: (e: Error) => void,
+): () => void {
+  return onSnapshot(
+    query(collection(db, LATE_FEES_COLLECTION), where('tanggalSesi', '>=', dariTanggal)),
+    (snap: QuerySnapshot) => {
+      onData(snap.docs.map(mapInvoice));
+    },
+    (err: FirestoreError) => {
+      onError?.(err);
+    },
+  );
+}
+
+/** Real-time listener SELURUH invoice denda. Mahal: jangan dipakai di layar biasa (gunakan subscribeLateFeesSejak). */
 export function subscribeAllLateFees(
   onData: (invoices: LateFeeInvoice[]) => void,
   onError?: (e: Error) => void,

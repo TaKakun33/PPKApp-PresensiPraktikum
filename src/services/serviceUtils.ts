@@ -75,3 +75,41 @@ export function getFriendlyError(e: unknown, fallback: string): string {
       return fallback;
   }
 }
+
+// CACHE BACA-SEKALI (hemat kuota read Firestore)
+// `getDocs` selalu menagih read untuk SEMUA dokumen hasil query, setiap dipanggil. Data yang jarang berubah
+// (daftar kelas, daftar praktikum) cukup dibaca sekali lalu dipakai ulang beberapa menit oleh semua layar.
+type EntriCache = { waktu: number; nilai?: unknown; janji?: Promise<unknown> };
+const cacheBacaSekali = new Map<string, EntriCache>();
+
+/**
+ * Jalankan `ambil` hanya jika cache untuk `kunci` kosong/kedaluwarsa. Panggilan bersamaan berbagi satu janji
+ * (satu kali baca walau banyak layar meminta). Jika `ambil` gagal, cache tidak diisi.
+ */
+export function bacaDenganCache<T>(kunci: string, ttlMs: number, ambil: () => Promise<T>): Promise<T> {
+  const sekarang = Date.now();
+  const ada = cacheBacaSekali.get(kunci);
+  if (ada) {
+    if (ada.janji) return ada.janji as Promise<T>;
+    if (sekarang - ada.waktu < ttlMs) return Promise.resolve(ada.nilai as T);
+  }
+  const janji = ambil().then(
+    (nilai) => {
+      cacheBacaSekali.set(kunci, { waktu: Date.now(), nilai });
+      return nilai;
+    },
+    (e) => {
+      cacheBacaSekali.delete(kunci);
+      throw e;
+    },
+  );
+  cacheBacaSekali.set(kunci, { waktu: sekarang, janji });
+  return janji;
+}
+
+/** Buang cache untuk `kunci` (atau semua yang berawalan `kunci`) setelah data terkait diubah. */
+export function buangCache(awalanKunci: string): void {
+  for (const k of [...cacheBacaSekali.keys()]) {
+    if (k.startsWith(awalanKunci)) cacheBacaSekali.delete(k);
+  }
+}

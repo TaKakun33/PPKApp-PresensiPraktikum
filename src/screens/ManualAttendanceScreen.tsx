@@ -35,7 +35,7 @@ import {
   labelWaktu,
   sesiLupaDitutup,
   subscribeAttendances,
-  subscribeLeaveRequestsForAsisten,
+  subscribeLeaveRequestsForSession,
   subscribeSession,
 } from '../services/sessionService';
 import { subscribeLateFeesForSession, type LateFeeInvoice } from '../services/lateFeeService';
@@ -177,10 +177,14 @@ export default function ManualAttendanceScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kelasId, pesertaKey]);
 
+  // Izin untuk sesi ini saja (dulu membaca izin semua kelas asisten).
   useEffect(() => {
-    if (!profileId || role !== 'asisten') return;
-    return subscribeLeaveRequestsForAsisten(profileId, setIzinAll, () => setIzinAll([]));
-  }, [profileId, role]);
+    if (!profileId || role !== 'asisten' || !kelasId || !sessionId) {
+      setIzinAll([]);
+      return;
+    }
+    return subscribeLeaveRequestsForSession(kelasId, sessionId, setIzinAll, () => setIzinAll([]));
+  }, [profileId, role, kelasId, sessionId]);
 
   const pesertaItems = useMemo(
     () =>

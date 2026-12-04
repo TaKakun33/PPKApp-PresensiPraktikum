@@ -2,7 +2,6 @@
 // Mode "Pilih": centang beberapa pengguna (atau Pilih semua hasil filter) lalu tangguhkan/aktifkan/hapus sekaligus.
 // Penghapusan menghapus akun Firebase Auth + data Firestore-nya lewat backend (src/services/userManagementService.ts).
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { collection, getDocs } from '@react-native-firebase/firestore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,7 +22,6 @@ import LoadingState from '../components/LoadingState';
 import ScreenHeader from '../components/ScreenHeader';
 import Segmen from '../components/Segmen';
 import { colors, font, layout, radius, text } from '../constants/theme';
-import { db } from '../lib/firebase';
 import {
   ambilDaftarPengguna,
   hapusPengguna,
@@ -31,6 +29,7 @@ import {
   type Pengguna,
   type RolePengguna,
 } from '../services/userManagementService';
+import { buangCacheKelas, getSemuaKelasCache } from '../services/classService';
 import { hapusAnggotaKelas } from '../services/labDistributionService';
 
 type Filter = 'semua' | RolePengguna | 'ditangguhkan';
@@ -57,10 +56,10 @@ function daftarKelas(list: Keanggotaan[]): string {
 
 /** Baca semua kelas lalu petakan uid → kelas yang diikuti (praktikan) atau diampu (Asprak). */
 async function ambilKeanggotaan(): Promise<Map<string, Keanggotaan[]>> {
-  const snap = await getDocs(collection(db, 'classes'));
+  const semuaKelas = await getSemuaKelasCache();
   const peta = new Map<string, Keanggotaan[]>();
-  snap.docs.forEach((d) => {
-    const v = (d.data() ?? {}) as { praktikum?: string; kode?: string; namaKelas?: string; pesertaIds?: string[]; asistenIds?: string[] };
+  semuaKelas.forEach((d) => {
+    const v = d.data as { praktikum?: string; kode?: string; namaKelas?: string; pesertaIds?: string[]; asistenIds?: string[] };
     const dasar = {
       praktikum: v.praktikum || d.id.split('_')[0],
       kode: (v.kode || v.namaKelas || d.id.split('_').pop() || '?').toUpperCase(),
@@ -91,7 +90,11 @@ export default function KelolaUserScreen() {
   const [filterKelas, setFilterKelas] = useState<string | null>(null);
 
   const muat = useCallback(async (mode: 'awal' | 'refresh') => {
-    if (mode === 'refresh') setRefreshing(true);
+    if (mode === 'refresh') {
+      setRefreshing(true);
+      // Tarik-untuk-segarkan = permintaan eksplisit pengguna: baca ulang kelas dari server.
+      buangCacheKelas();
+    }
     try {
       const [daftar, peta] = await Promise.all([ambilDaftarPengguna(), ambilKeanggotaan().catch(() => null)]);
       setUsers(daftar);

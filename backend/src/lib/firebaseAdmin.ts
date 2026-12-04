@@ -13,6 +13,14 @@ export class HttpError extends Error {
   }
 }
 
+/** Kuota Firestore habis (gRPC kode 8 / RESOURCE_EXHAUSTED). Dipakai route supaya pesannya jelas, bukan 500 umum. */
+export function kuotaFirestoreHabis(err: unknown): boolean {
+  const kode = (err as { code?: unknown } | null)?.code;
+  return kode === 8 || kode === 'resource-exhausted' || /RESOURCE_EXHAUSTED/i.test(String((err as Error)?.message ?? ''));
+}
+
+export const PESAN_KUOTA_HABIS = 'Kuota baca database hari ini habis. Coba lagi setelah kuota direset.';
+
 function parseServiceAccount(): ServiceAccount {
   const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (rawJson) {

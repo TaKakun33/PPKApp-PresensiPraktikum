@@ -315,6 +315,10 @@ function toDate(value: unknown): Date {
   return new Date();
 }
 
+// Listener ini aktif selama aplikasi terbuka dan dibaca ulang penuh setiap kali tersambung lagi (> 30 menit
+// terputus). 50 dokumen per pengguna per pembukaan terlalu boros; 20 notifikasi terbaru sudah cukup untuk kotak masuk.
+const BATAS_NOTIF_INBOX = 20;
+
 /**
  * Subscribe real-time ke kotak masuk notifikasi pengguna (`users/{uid}/notifications`).
  * Jika Firestore rules belum aktif atau error, panggilan tetap aman (tidak crash).
@@ -327,7 +331,7 @@ export function subscribeNotifikasi(
   const q = query(
     collection(db, 'users', uid, 'notifications'),
     orderBy('dibuatPada', 'desc'),
-    limit(50),
+    limit(BATAS_NOTIF_INBOX),
   );
 
   return onSnapshot(
