@@ -206,8 +206,13 @@ service cloud.firestore {
         || (hasOperationalRole() && resource.data.role == 'asisten')
       );
 
-      // Enumerasi daftar pengguna dari klien diblokir; distribusi anggota berjalan lewat backend Admin SDK.
-      allow list: if false;
+      // Enumerasi daftar pengguna dari klien diblokir, KECUALI Aslab (tidak ditangguhkan) untuk layar Kelola
+      // Pengguna: query wajib memakai where('role', 'in', ['asisten', 'praktikan']) sehingga profil Aslab
+      // tidak ikut terbaca. Dibaca dari klien supaya cache lokal tetap jalan saat kuota baca server habis.
+      // Tulis (tangguhkan/hapus) tetap lewat backend Admin SDK.
+      allow list: if isAslab()
+        && myProfile().get('suspended', false) != true
+        && resource.data.role in ['asisten', 'praktikan'];
 
       allow create: if signedIn()
         && request.auth.uid == uid
@@ -444,9 +449,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
 
       // Nama praktikan per kelas: classes/{classId}/peserta/{uid} = { nama, nim, ditambahkanPada }.
-      // Hanya pengampu kelas yang boleh membaca; penulisan hanya melalui backend Admin SDK.
+      // Hanya pengampu kelas dan Aslab yang boleh membaca; penulisan hanya melalui backend Admin SDK.
+      // Aslab membaca langsung dari klien (cache lokal tetap jalan saat kuota baca server habis);
+      // isinya hanya nama + NIM, sama dengan yang sudah dilihat Asprak pengampu.
       match /peserta/{uid} {
-        allow read: if isAsisten() && request.auth.uid in asistenIdsOf(classOf(classId));
+        allow read: if (isAsisten() && request.auth.uid in asistenIdsOf(classOf(classId)))
+          || isAslab();
         allow create, update, delete: if false;
       }
     }

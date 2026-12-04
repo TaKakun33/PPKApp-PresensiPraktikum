@@ -7,7 +7,7 @@ import {
   hapusAnggotaKelas,
   verifikasiAslab,
 } from '../../../../lib/distribusi';
-import { HttpError } from '../../../../lib/firebaseAdmin';
+import { HttpError, kuotaFirestoreHabis, PESAN_KUOTA_HABIS } from '../../../../lib/firebaseAdmin';
 
 export const runtime = 'nodejs';
 
@@ -27,6 +27,9 @@ export async function GET(req: Request) {
     if (err instanceof HttpError) {
       return jsonResponse({ ok: false, code: err.code, message: err.message }, err.status);
     }
+    if (kuotaFirestoreHabis(err)) {
+      return jsonResponse({ ok: false, code: 'server/quota-exceeded', message: PESAN_KUOTA_HABIS }, 429);
+    }
     console.error('[api/distribusi/anggota] Error:', err instanceof Error ? err.message : err);
     return jsonResponse({ ok: false, code: 'server/internal', message: 'Terjadi kesalahan server.' }, 500);
   }
@@ -40,6 +43,9 @@ export async function DELETE(req: Request) {
   } catch (err) {
     if (err instanceof HttpError) {
       return jsonResponse({ ok: false, code: err.code, message: err.message }, err.status);
+    }
+    if (kuotaFirestoreHabis(err)) {
+      return jsonResponse({ ok: false, code: 'server/quota-exceeded', message: PESAN_KUOTA_HABIS }, 429);
     }
     console.error('[api/distribusi/anggota DELETE] Error:', err instanceof Error ? err.message : err);
     return jsonResponse({ ok: false, code: 'server/internal', message: 'Terjadi kesalahan server.' }, 500);

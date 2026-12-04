@@ -93,7 +93,7 @@ export default function PindahAnggotaScreen() {
       ? `${labelKelas(k)} · ${k.pesertaIds.length} praktikan`
       : `${labelKelas(k)} · ${k.asistenIds.length}/${MAKS_ASISTEN_KELAS} Asprak`;
 
-  // Anggota kelas asal dibaca lewat backend (Aslab tidak punya izin baca users/peserta di rules).
+  // Praktikan kelas asal dibaca dari classes/{id}/peserta (klien); Asprak lewat backend (butuh email dari users).
   const [errorAnggota, setErrorAnggota] = useState<string | null>(null);
   useEffect(() => {
     if (!asal) return;

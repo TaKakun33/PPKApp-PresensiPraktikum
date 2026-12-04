@@ -3,6 +3,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { resolveCakupanMatkulAslab } from './distribusi';
 import { getAdminDb, HttpError } from './firebaseAdmin';
 import { formatRupiahServer, sendServerNotification } from './notifications';
+import { buatTtlCache } from './ttlCache';
 import {
   asistenIdsFromClassData,
   aslabBerwenangAtasMatkul,
@@ -131,6 +132,38 @@ function serializeInvoice(id: string, raw: Record<string, unknown> | undefined):
   };
 }
 
+// Data yang hampir tidak berubah dicache di memori instance (lihat ttlCache.ts). Tanpa ini setiap presensi
+// membaca ulang profil pemanggil, pengaturan denda, dan dokumen lab (3 read yang hasilnya hampir selalu sama).
+type DbAdmin = ReturnType<typeof getAdminDb>;
+const cacheRolePemanggil = buatTtlCache<string>(2 * 60 * 1000, 500);
+const cachePengaturanDenda = buatTtlCache<Record<string, unknown> | undefined>(5 * 60 * 1000, 1);
+const cacheGraceLab = buatTtlCache<unknown>(5 * 60 * 1000, 100);
+
+async function bacaRolePemanggil(db: DbAdmin, uid: string): Promise<string> {
+  const role = await cacheRolePemanggil.ambil(uid, async () => {
+    const snap = await db.collection('users').doc(uid).get();
+    const r = snap.get('role');
+    return typeof r === 'string' ? r : '';
+  });
+  if (!role) cacheRolePemanggil.hapus(uid); // profil belum ada: jangan simpan hasil kosong
+  return role;
+}
+
+async function bacaPengaturanDenda(db: DbAdmin): Promise<Record<string, unknown> | undefined> {
+  return cachePengaturanDenda.ambil('lateFee', async () => {
+    const snap = await db.collection('settings').doc('lateFee').get();
+    return snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
+  });
+}
+
+async function bacaGraceLab(db: DbAdmin, labKode: string): Promise<unknown> {
+  if (!labKode) return undefined;
+  return cacheGraceLab.ambil(labKode, async () => {
+    const snap = await db.collection('labs').doc(labKode).get();
+    return snap.exists ? snap.get('graceMenit') : undefined;
+  });
+}
+
 /**
  * Evaluasi keterlambatan presensi & buat dokumen `lateFees/{sessionId}_{userId}` secara tepercaya di server.
  * Nominal dan grace period selalu dibaca dari data tepercaya di Firestore (master `labs.graceMenit` / `settings/lateFee`).
@@ -144,10 +177,10 @@ export async function evaluateAndCreateLateFeeServer(params: {
   const db = getAdminDb();
 
   const sessionRef = db.collection('sessions').doc(sessionId);
-  const [callerSnap, preSessionSnap, settingsSnap] = await Promise.all([
-    db.collection('users').doc(callerUid).get(),
+  const [callerRole, preSessionSnap, settingsData] = await Promise.all([
+    bacaRolePemanggil(db, callerUid),
     sessionRef.get(),
-    db.collection('settings').doc('lateFee').get(),
+    bacaPengaturanDenda(db),
   ]);
 
   if (!preSessionSnap.exists) {
@@ -156,7 +189,6 @@ export async function evaluateAndCreateLateFeeServer(params: {
 
   const preSession = (preSessionSnap.data() ?? {}) as Record<string, unknown>;
   const kelasId = typeof preSession.kelasId === 'string' ? preSession.kelasId : '';
-  const callerRole = typeof callerSnap.get('role') === 'string' ? String(callerSnap.get('role')) : '';
 
   if (callerUid !== userId) {
     if (callerRole === 'asisten') {
@@ -176,11 +208,10 @@ export async function evaluateAndCreateLateFeeServer(params: {
   }
 
   const labKode = typeof preSession.labKode === 'string' ? preSession.labKode.trim() : '';
-  const labSnap = labKode ? await db.collection('labs').doc(labKode).get() : null;
-  const settingsData = settingsSnap.exists ? (settingsSnap.data() as Record<string, unknown>) : undefined;
+  const labGraceMenit = await bacaGraceLab(db, labKode);
 
   const config = resolveTrustedLateFeeConfig({
-    labGraceMenit: labSnap?.exists ? labSnap.get('graceMenit') : undefined,
+    labGraceMenit,
     sessionGracePeriodMinutes: preSession.gracePeriodMinutes,
     settingsGracePeriodMinutes: settingsData?.gracePeriodMinutes,
     settingsAmount: settingsData?.amount,
@@ -192,8 +223,9 @@ export async function evaluateAndCreateLateFeeServer(params: {
   const invRef = db.collection('lateFees').doc(docId);
 
   const txResult = await db.runTransaction(async (tx): Promise<ServerLateFeeResult> => {
-    const [txSessionSnap, txAttSnap, txLeaveSnap, txInvSnap] = await Promise.all([
-      tx.get(sessionRef),
+    // Dokumen sesi tidak dibaca ulang di sini: yang dipakai hanya tanggal/jam mulai/lab/kelas (tidak berubah
+    // selama sesi dibuka), dan sudah terbaca di atas. Hanya data yang bisa berubah yang dibaca di transaksi.
+    const [txAttSnap, txLeaveSnap, txInvSnap] = await Promise.all([
       tx.get(attRef),
       tx.get(leaveRef),
       tx.get(invRef),
@@ -214,11 +246,7 @@ export async function evaluateAndCreateLateFeeServer(params: {
       };
     }
 
-    if (!txSessionSnap.exists) {
-      throw new HttpError(404, 'late-fee/session-not-found', 'Sesi praktikum tidak ditemukan.');
-    }
-
-    const sesi = (txSessionSnap.data() ?? {}) as Record<string, unknown>;
+    const sesi = preSession;
     const att = (txAttSnap.data() ?? {}) as Record<string, unknown>;
     const serverAttendedAt = att.waktuHadir ?? att.checkedInAt ?? null;
     const attendedAtMs = timestampToMillisServer(serverAttendedAt);
@@ -406,6 +434,19 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
     const docId = `${sessionId}_${userId}`;
     const leaveRef = db.collection('leaveRequests').doc(docId);
     const invRef = db.collection('lateFees').doc(docId);
+
+    // Presensi yang tepat waktu tidak mungkin menghasilkan denda: cukup dihitung dari dokumen presensi yang
+    // sudah terbaca, tanpa transaksi (menghemat 2 read izin + tagihan per presensi tepat waktu).
+    const hitungAwal = calculateLatenessServer({
+      tanggal: typeof sesi.tanggal === 'string' ? sesi.tanggal : '',
+      waktuMulai: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
+      attendedAtMs: timestampToMillisServer(att.waktuHadir ?? att.checkedInAt ?? null),
+      gracePeriodMinutes: config.gracePeriodMinutes,
+    });
+    if (!hitungAwal.valid || !hitungAwal.isLate) {
+      summary.onTime += 1;
+      continue;
+    }
 
     const outcome = await db.runTransaction(async (tx) => {
       const [leaveSnap, invSnap] = await Promise.all([tx.get(leaveRef), tx.get(invRef)]);

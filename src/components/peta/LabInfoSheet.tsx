@@ -9,7 +9,7 @@ import { colors, font, radius, shadow, text } from '../../constants/theme';
 import type { Session } from '../../lib/types';
 import type { LabPeta } from '../../services/labActivityService';
 import { labelTanggal, labelWaktu } from '../../services/sessionService';
-import { BERIKUTNYA_RINGKAS, type AktivitasLab } from '../../utils/aktivitasLab';
+import { BERIKUTNYA_RINGKAS, JENDELA_HARI, type AktivitasLab } from '../../utils/aktivitasLab';
 import StatusBadge from '../StatusBadge';
 
 type Props = {
@@ -132,7 +132,7 @@ export default function LabInfoSheet({ lab, aktivitas, galatAktivitas, dataMungk
                   ) : null}
                 </>
               ) : (
-                <Text style={styles.kosong}>Belum ada jadwal praktikum berikutnya dalam 7 hari ke depan.</Text>
+                <Text style={styles.kosong}>Belum ada jadwal praktikum berikutnya dalam {JENDELA_HARI} hari ke depan.</Text>
               )}
             </Bagian>
           </>

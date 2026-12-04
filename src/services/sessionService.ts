@@ -371,10 +371,23 @@ export function sesiLupaDitutup(sesi: Pick<Session, "status" | "tanggal" | "wakt
 /**
  * Tutup otomatis sesi `dibuka` yang sudah lewat 1 jam dari jam selesai sekaligus evaluasi ulang denda di server.
  */
+// Jeda antar percobaan tutup-otomatis per sesi. Layar Kelola Sesi memanggil fungsi ini tiap menit; tanpa jeda,
+// sesi yang gagal ditutup (offline, ditolak server, dll.) memicu panggilan backend berulang yang tiap kalinya
+// membaca semua presensi sesi itu + satu transaksi per presensi.
+const JEDA_ULANG_TUTUP_OTOMATIS_MS = 10 * 60 * 1000;
+const percobaanTutupOtomatis = new Map<string, number>();
+
 export async function tutupSesiLupaDitutup(sesi: Session[]): Promise<void> {
+  const sekarang = Date.now();
   await Promise.all(
     sesi
       .filter((item) => sesiLupaDitutup(item))
+      .filter((item) => {
+        const terakhir = percobaanTutupOtomatis.get(item.id);
+        if (terakhir !== undefined && sekarang - terakhir < JEDA_ULANG_TUTUP_OTOMATIS_MS) return false;
+        percobaanTutupOtomatis.set(item.id, sekarang);
+        return true;
+      })
       .map(async (item) => {
         if (BACKEND_API_BASE) {
           const ok = await tutupSesiLewatBackend(item.id).catch(() => false);
@@ -458,6 +471,28 @@ export function subscribeLeaveRequestsForAsisten(
       subscribeCollectionWhere<LeaveRequest>("leaveRequests", "kelasId", kelasId, kirim, gagal),
     onData,
     onError
+  );
+}
+
+/**
+ * Real-time izin untuk SATU sesi. Dipakai layar Rekap & Presensi Manual yang hanya butuh izin sesi terpilih,
+ * sehingga tidak perlu membaca seluruh izin dari semua kelas asisten (subscribeLeaveRequestsForAsisten).
+ * `kelasId` wajib ikut di query karena firestore.rules membatasi baca izin per kelas pengampu.
+ */
+export function subscribeLeaveRequestsForSession(
+  kelasId: string,
+  sessionId: string,
+  onData: (requests: LeaveRequest[]) => void,
+  onError?: (e: Error) => void
+): () => void {
+  if (!kelasId || !sessionId) {
+    onData([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, "leaveRequests"), where("kelasId", "==", kelasId), where("sessionId", "==", sessionId)),
+    (snap: QuerySnapshot) => onData(snap.docs.map((d) => mapDoc<LeaveRequest>(d))),
+    (err: FirestoreError) => onError?.(err)
   );
 }
 

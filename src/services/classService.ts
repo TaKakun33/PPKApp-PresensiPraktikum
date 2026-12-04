@@ -34,7 +34,7 @@ import { kodeKelasValid, MAKS_ASISTEN_KELAS, type KodeKelas } from '../lib/const
 import { db } from '../lib/firebase';
 import type { ClassDoc, Profile } from '../lib/types';
 import { cekBentrokPeserta } from './jadwalService';
-import { createAppError, getErrorCode, isTimeoutError, withTimeout } from './serviceUtils';
+import { bacaDenganCache, buangCache, createAppError, getErrorCode, isTimeoutError, withTimeout } from './serviceUtils';
 
 export type ClassInput = { praktikum: string; kode: KodeKelas };
 
@@ -256,12 +256,33 @@ export function subscribePerKelasAsisten<T>(
   };
 }
 
+// Seluruh dokumen kelas dibaca SEKALI lalu dipakai ulang (5 menit) oleh semua layar yang butuh daftar
+// praktikum / keanggotaan kelas. Sebelumnya tiap layar membuka `getDocs(collection('classes'))` sendiri,
+// sehingga membuka 6 layar berarti membaca seluruh kelas 6 kali.
+const KUNCI_SEMUA_KELAS = 'classes:semua';
+const TTL_SEMUA_KELAS_MS = 5 * 60 * 1000;
+
+export type KelasMentah = { id: string; data: Record<string, unknown> };
+
+/** Semua dokumen kelas (cache 5 menit). Jangan dipakai untuk data yang harus real-time. */
+export function getSemuaKelasCache(): Promise<KelasMentah[]> {
+  return bacaDenganCache(KUNCI_SEMUA_KELAS, TTL_SEMUA_KELAS_MS, async () => {
+    const snap = await getDocs(collection(db, 'classes'));
+    return snap.docs.map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }));
+  });
+}
+
+/** Panggil setelah kelas dibuat/dihapus agar daftar berikutnya dibaca ulang. */
+export function buangCacheKelas(): void {
+  buangCache(KUNCI_SEMUA_KELAS);
+}
+
 /** Daftar nama praktikum yang sudah ada (saran isian saat membuat / bergabung ke kelas). */
 export async function getDaftarPraktikum(): Promise<string[]> {
-  const snap = await getDocs(collection(db, 'classes'));
+  const semua = await getSemuaKelasCache();
   const nama = new Map<string, string>();
-  snap.docs.forEach((d) => {
-    const p = String(d.data()?.praktikum ?? '').trim();
+  semua.forEach((k) => {
+    const p = String(k.data.praktikum ?? '').trim();
     if (p) nama.set(slugPraktikum(p), p);
   });
   return [...nama.values()].sort((a, b) => a.localeCompare(b));
@@ -361,7 +382,7 @@ export async function simpanKelas(asistenId: string, input: ClassInput): Promise
         return { id: ref.id, bergabung: true };
       }),
       BATAS_TULIS_MS,
-    );
+    ).finally(buangCacheKelas);
   } catch (e) {
     if (isTimeoutError(e)) {
       throw new Error('Tidak dapat terhubung ke server. Membuat atau bergabung ke kelas butuh koneksi internet.');
@@ -398,6 +419,7 @@ export async function deleteClass(cls: ClassDoc): Promise<void> {
   });
   batch.delete(doc(db, 'classes', cls.id));
   await tungguTulis(batch.commit());
+  buangCacheKelas();
 }
 
 // PESERTA

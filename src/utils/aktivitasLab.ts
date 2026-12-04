@@ -23,8 +23,12 @@ export type AktivitasLab = {
 
 /** Jumlah sesi "berikutnya" yang tampil di awal; sisanya muncul saat "Lihat detail" diketuk. */
 export const BERIKUTNYA_RINGKAS = 1;
-/** Jendela waktu (hari ke depan, termasuk hari ini) yang dibaca untuk info aktivitas lab. */
-export const JENDELA_HARI = 7;
+/**
+ * Jendela waktu (hari ke depan, termasuk hari ini) yang dibaca untuk info aktivitas lab.
+ * Tab Peta membaca SEMUA sesi (lintas kelas & lab) dalam jendela ini untuk setiap pengguna yang membukanya,
+ * jadi jumlah read berbanding lurus dengan nilai ini. 3 hari sudah cukup untuk "praktikum berikutnya".
+ */
+export const JENDELA_HARI = 3;
 
 // Lab Informatika berada dalam satu gedung (hanya puluhan meter satu sama lain), jadi zoom minimum dibuat
 // rapat supaya marker tidak menumpuk: ± 90 m untuk tampilan semua lab, ± 45 m saat satu lab dipilih.

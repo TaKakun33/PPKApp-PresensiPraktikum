@@ -8,6 +8,8 @@
 import {
   collection,
   onSnapshot,
+  query,
+  where,
   type DocumentData,
   type FirestoreError,
   type QueryDocumentSnapshot,
@@ -26,7 +28,7 @@ import {
 } from '../utils/aktivitasLab';
 import { asistenIdsKelas, labelKelas, pesanFirestore } from './classService';
 import { waktuWib } from './jadwalService';
-import { subscribeAllLateFees, type LateFeeInvoice } from './lateFeeService';
+import { subscribeLateFeesSejak, type LateFeeInvoice } from './lateFeeService';
 import { sesiLupaDitutup } from './sessionService';
 
 export type FilterWaktuDashboard = 'hari' | 'minggu' | 'bulan';
@@ -510,9 +512,21 @@ export type AslabRawSnapshot = {
   lateFeesRestricted: boolean;
 };
 
+/** Hari ke depan (dari akhir bulan ini) yang ikut dibaca agar kartu "sesi berikutnya" tetap terisi. */
+const HARI_KE_DEPAN_DASHBOARD = 14;
+
 /**
- * Subscribe real-time ke koleksi `labs`, `classes`, `sessions`, dan `lateFees` untuk Dashboard Aslab.
- * Mengembalikan fungsi unsubscribe gabungan.
+ * Jendela data dashboard: awal bulan ini s.d. akhir bulan ini + 14 hari. Filter terluas di layar adalah
+ * "Bulan Ini", jadi semua tampilan tetap lengkap, tetapi sesi & denda semester lama tidak dibaca lagi.
+ */
+export function jendelaDataDashboard(sekarangMs: number = Date.now()): { dari: string; sampai: string } {
+  const { dari, sampai } = rentangTanggalFilter('bulan', sekarangMs);
+  return { dari, sampai: tambahHari(sampai, HARI_KE_DEPAN_DASHBOARD) };
+}
+
+/**
+ * Subscribe real-time ke `labs`, `classes` (kecil, seluruhnya), serta `sessions` dan `lateFees` yang
+ * dibatasi jendela bulan berjalan (lihat jendelaDataDashboard). Mengembalikan fungsi unsubscribe gabungan.
  */
 export function subscribeAslabDashboardSource(
   onData: (raw: AslabRawSnapshot) => void,
@@ -553,8 +567,10 @@ export function subscribeAslabDashboardSource(
     (err: FirestoreError) => handleCoreError(err, 'Gagal memuat data kelas.'),
   );
 
+  const jendela = jendelaDataDashboard();
+
   const unsubSessions = onSnapshot(
-    collection(db, 'sessions'),
+    query(collection(db, 'sessions'), where('tanggal', '>=', jendela.dari), where('tanggal', '<=', jendela.sampai)),
     (snap) => {
       sessions = snap.docs.map(mapSessionDoc).filter((s): s is Session => s !== null);
       emitIfReady();
@@ -562,7 +578,8 @@ export function subscribeAslabDashboardSource(
     (err: FirestoreError) => handleCoreError(err, 'Gagal memuat data sesi praktikum.'),
   );
 
-  const unsubLateFees = subscribeAllLateFees(
+  const unsubLateFees = subscribeLateFeesSejak(
+    jendela.dari,
     (items) => {
       lateFees = items;
       lateFeesRestricted = false;
