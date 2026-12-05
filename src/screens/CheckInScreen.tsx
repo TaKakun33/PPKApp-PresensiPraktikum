@@ -25,7 +25,7 @@ import StatusBadge from '../components/StatusBadge';
 import SuccessBottomSheet from '../components/SuccessBottomSheet';
 import { colors, font, layout, radius, text } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
-import { STATUS_IZIN, STATUS_LABEL, STATUS_SESI } from '../lib/constants';
+import { BATAS_AKURASI_GPS_METER, STATUS_IZIN, STATUS_LABEL, STATUS_SESI } from '../lib/constants';
 import type { StatusIzin } from '../lib/constants';
 import type { Session } from '../lib/types';
 import { checkIn, jamSesiSudahLewat, subscribeCheckInState } from '../services/attendanceService';
@@ -368,7 +368,8 @@ export default function CheckInScreen({ route }: Props) {
     canPress = false;
   } else if (isDibuka) {
     buttonLabel = isSubmitting ? "Memproses..." : "Presensi Sekarang";
-    const lokasiValid = jarakLab?.dalamRadius === true;
+    const akurasiBuruk = (posisiPerangkat?.akurasiMeter ?? 0) > BATAS_AKURASI_GPS_METER;
+    const lokasiValid = jarakLab?.dalamRadius === true && !akurasiBuruk;
     canPress = !isSubmitting && kodePresensiValid(kode) && lokasiValid;
     if (!isSubmitting && !kodePresensiValid(kode)) {
       reason = `Masukkan kode presensi ${KODE_PRESENSI_PANJANG} karakter dari asisten.`;
@@ -381,6 +382,8 @@ export default function CheckInScreen({ route }: Props) {
         reason = `${pesanStatusLokasi(lokasiRaw)} Lalu ketuk Perbarui lokasi.`;
       } else if (jarakLab && !jarakLab.dalamRadius) {
         reason = `Kamu di luar radius lab (${formatJarakMeter(jarakLab.jarakMeter)}). Pindah ke dalam lab lalu ketuk Perbarui lokasi.`;
+      } else if (akurasiBuruk) {
+        reason = `Akurasi GPS terlalu rendah (±${Math.round(posisiPerangkat?.akurasiMeter ?? 0)} m, maksimal ${BATAS_AKURASI_GPS_METER} m). Pindah ke area terbuka lalu ketuk Perbarui lokasi.`;
       }
     }
   }
@@ -482,6 +485,8 @@ export default function CheckInScreen({ route }: Props) {
       gagal = 'Lokasi masih diperiksa. Tunggu sebentar lalu scan ulang.';
     } else if (!jarakLab.dalamRadius) {
       gagal = `Kamu di luar radius lab (${formatJarakMeter(jarakLab.jarakMeter)}). Pindah ke dalam lab lalu scan ulang.`;
+    } else if ((posisiPerangkat?.akurasiMeter ?? 0) > BATAS_AKURASI_GPS_METER) {
+      gagal = `Akurasi GPS terlalu rendah (±${Math.round(posisiPerangkat?.akurasiMeter ?? 0)} m, maksimal ${BATAS_AKURASI_GPS_METER} m). Pindah ke area terbuka, ketuk Perbarui lokasi, lalu scan ulang.`;
     }
     if (gagal) {
       Alert.alert('Presensi Gagal', gagal);

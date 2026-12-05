@@ -46,3 +46,6 @@ export const SLOT_WAKTU = [
   { slot: 5, mulai: "18:15", selesai: "20:15" },
 ] as const;
 export type SlotWaktu = (typeof SLOT_WAKTU)[number];
+
+// Batas akurasi GPS untuk presensi (meter). HARUS sama dengan batas `akurasiMeter` di firestore.rules (dalamRadiusLab).
+export const BATAS_AKURASI_GPS_METER = 100;
