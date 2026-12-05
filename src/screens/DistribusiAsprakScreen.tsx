@@ -154,7 +154,10 @@ export default function DistribusiAsprakScreen() {
 
   const unduhTemplate = async () => {
     try {
-      await bagikanTemplate('asprak');
+      const tujuan = await bagikanTemplate('asprak');
+      if (tujuan === 'folder') {
+        Alert.alert('Template tersimpan', 'File template_distribusi_asprak.xlsx sudah tersimpan di folder yang kamu pilih.');
+      }
     } catch (e) {
       Alert.alert('Gagal', (e as Error)?.message ?? 'Template tidak dapat dibuat.');
     }

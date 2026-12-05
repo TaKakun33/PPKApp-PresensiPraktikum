@@ -15,7 +15,7 @@
 // Data dikirim per potongan (maks. 25 baris) supaya progres terlihat dan tidak melewati batas waktu server.
 import { getIdToken } from '@react-native-firebase/auth';
 import { collection, getDocs, getDocsFromCache, query, where } from '@react-native-firebase/firestore';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { auth, db } from '../lib/firebase';
 import type { ClassDoc } from '../lib/types';
@@ -345,22 +345,66 @@ export function muatDocumentPicker(): ModulPicker {
   }
 }
 
-/** Simpan template .xlsx ke cache lalu buka lembar bagikan (Simpan ke Drive/Files, kirim, dll). */
-export async function bagikanTemplate(jenis: 'praktikan' | 'asprak'): Promise<void> {
-  const Sharing = muatSharing();
+const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+type HasilSimpanFolder = 'tersimpan' | 'batal' | 'tidak-tersedia';
+
+/**
+ * Minta pengguna memilih folder tujuan (mis. Downloads) lalu tulis template langsung di sana (expo-file-system),
+ * sama seperti unduh template Bulk Lab.
+ *  - 'tersimpan'      : file sudah ditulis di folder pilihan.
+ *  - 'batal'          : pengguna menutup pemilih folder tanpa memilih.
+ *  - 'tidak-tersedia' : API pemilih folder tidak ada / gagal di perangkat ini, pemanggil memakai cadangan.
+ */
+async function simpanKeFolderPilihan(bytes: Uint8Array, namaFile: string): Promise<HasilSimpanFolder> {
+  const pemilih = (Directory as unknown as { pickDirectoryAsync?: () => Promise<Directory | null | undefined> })
+    .pickDirectoryAsync;
+  if (typeof pemilih !== 'function') return 'tidak-tersedia';
+  try {
+    const folder = (await pemilih.call(Directory)) as
+      | (Directory & { createFile: (nama: string, mime: string | null) => File })
+      | null
+      | undefined;
+    if (!folder) return 'batal';
+    const tujuan = folder.createFile(namaFile.replace(/\.xlsx$/, ''), MIME_XLSX);
+    await tujuan.write(bytes);
+    return 'tersimpan';
+  } catch (e) {
+    if (e instanceof Error && /cancel|dismiss|batal/i.test(e.message)) return 'batal';
+    return 'tidak-tersedia';
+  }
+}
+
+/** 'folder' = tersimpan langsung ke folder pilihan; 'bagikan' = lewat lembar bagikan; 'batal' = dibatalkan. */
+export type HasilUnduhTemplate = 'folder' | 'bagikan' | 'batal';
+
+/**
+ * Unduh template .xlsx: utamanya pilih folder (mis. Downloads) lalu simpan langsung ke HP.
+ * Bila pemilih folder tidak tersedia atau gagal, cadangannya lembar bagikan sistem (expo-sharing).
+ */
+export async function bagikanTemplate(jenis: 'praktikan' | 'asprak'): Promise<HasilUnduhTemplate> {
   const nama = jenis === 'praktikan' ? 'template_import_praktikan.xlsx' : 'template_distribusi_asprak.xlsx';
+  const bytes = jenis === 'praktikan' ? buatTemplatePraktikan() : buatTemplateAsprak();
+
+  const hasilFolder = await simpanKeFolderPilihan(bytes, nama);
+  if (hasilFolder === 'tersimpan') return 'folder';
+  if (hasilFolder === 'batal') return 'batal';
+
+  // Cadangan: lembar bagikan.
+  const Sharing = muatSharing();
   const file = new File(Paths.cache, nama);
   if (file.exists) file.delete();
   file.create();
-  await file.write(jenis === 'praktikan' ? buatTemplatePraktikan() : buatTemplateAsprak());
+  await file.write(bytes);
   if (!(await Sharing.isAvailableAsync())) {
-    throw new ImportError('Fitur bagikan file tidak tersedia di perangkat ini.');
+    throw new ImportError('Fitur simpan/bagikan file tidak tersedia di perangkat ini.');
   }
   await Sharing.shareAsync(file.uri, {
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    mimeType: MIME_XLSX,
     dialogTitle: jenis === 'praktikan' ? 'Simpan template import praktikan' : 'Simpan template distribusi Asprak',
     UTI: 'org.openxmlformats.spreadsheetml.sheet',
   });
+  return 'bagikan';
 }
 
 /** Pilih file .xlsx lalu kembalikan isinya. Salinan di cache dihapus segera setelah dibaca. */

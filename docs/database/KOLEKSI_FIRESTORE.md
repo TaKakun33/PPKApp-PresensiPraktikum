@@ -8,11 +8,19 @@ berupa field yang menyimpan ID dokumen lain (misalnya `kelasId`).
 Keamanan dan validasi data ditegakkan di server lewat [`firestore.rules`](../../firestore.rules).
 Klien tidak bisa menulis data yang melanggar aturan tersebut.
 
+Sebagian data **hanya ditulis oleh backend** (Next.js + Firebase Admin SDK di folder `backend/`, yang
+melewati rules): kelas dan peserta, enrollment, tagihan denda, transaksi pembayaran, penutupan sesi,
+penangguhan akun, dan notifikasi lintas pengguna. Kolom *Ditulis oleh* pada tiap koleksi di bawah
+menjelaskan siapa yang boleh menulis.
+
+Dokumen ini mencakup Sprint 1–4. Pembagian peran: **praktikan**, **asisten (Asprak)**, dan **Aslab**
+(asisten laboratorium, peran Sprint 4).
+
 ## Ringkasan koleksi
 
 | No | Koleksi | Fungsi singkat |
 |---|---|---|
-| 1 | `users` | Profil setiap akun (praktikan dan asisten) |
+| 1 | `users` | Profil setiap akun (praktikan, asisten, dan Aslab) |
 | 2 | `allowedAssistants` | Daftar email yang boleh mendaftar sebagai asisten |
 | 3 | `nimIndex` | Penjamin NIM tidak dipakai dua akun |
 | 4 | `labs` | Master lab praktikum (kode, nama, lokasi, koordinat, radius, mata kuliah, status aktif/arsip) |
@@ -24,7 +32,12 @@ Klien tidak bisa menulis data yang melanggar aturan tersebut.
 | 8 | `sessionCodes` | Kode presensi rahasia setiap sesi yang dibuka |
 | 9 | `attendances` | Catatan kehadiran praktikan per sesi |
 | 10 | `leaveRequests` | Pengajuan izin praktikan per sesi |
-
+| 11 | `lateFees` | Tagihan denda keterlambatan (satu kejadian terlambat = satu tagihan) |
+| 12 | `payments` | Transaksi pembayaran denda lewat Midtrans (riwayat pembayaran) |
+| 13 | `enrollments` | Penjamin satu praktikan hanya di satu kelas per mata kuliah |
+| 14 | `settings` | Pengaturan global (nominal denda dan grace period default) |
+| 15 | `pushTokens` | Token Expo Push per pengguna |
+| 16 | `users/{uid}/notifications` | Kotak masuk notifikasi per pengguna |
 Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-masing tepat
 2 jam (08.00–10.00, 10.10–12.10, 13.00–15.00, 15.40–17.40, 18.15–20.15 WIB). Daftar ini ada di
 `src/lib/constants.ts` (`SLOT_WAKTU`) dan dicek ulang oleh `firestore.rules`.
@@ -33,13 +46,15 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 
 ### 1. `users`: profil pengguna
 - **Fungsi:** menyimpan identitas setiap akun yang login. Field `role` menentukan menu yang
-  tampil, yaitu menu praktikan atau menu asisten.
+  tampil: menu praktikan, asisten, atau Aslab.
 - **ID dokumen:** UID dari Firebase Authentication.
-- **Field:** `nama`, `email`, `role` (`praktikan`/`asisten`), `nim` (praktikan saja), `kelasIds`
+- **Field:** `nama`, `email`, `role` (`praktikan`/`asisten`/`aslab`), `nim` (praktikan saja), `kelasIds`
   (daftar kelas yang diikuti praktikan), `createdAt`, `suspended` (opsional; `true` = akun ditangguhkan Aslab,
-  diatur lewat backend `/api/users/suspend`; akun juga di-disable di Firebase Auth).
-- **Ditulis oleh:** pengguna sendiri saat registrasi. Pengguna hanya boleh mengubah namanya.
-  Asisten hanya boleh menambah atau mengurangi `kelasIds` praktikan untuk kelas yang dia ampu.
+  diatur lewat backend `/api/users/suspend`; akun juga di-disable di Firebase Auth),
+  `praktikumIds` / `labCodes` (khusus Aslab: cakupan mata kuliah dan lab tanggung jawabnya; `['*']` = semua).
+- **Ditulis oleh:** pengguna sendiri saat registrasi publik (praktikan dan asisten saja). Akun **Aslab tidak
+  bisa mendaftar sendiri**: dibuat admin lewat Firebase Console. Pengguna hanya boleh mengubah namanya. `kelasIds`, `suspended`, dan akun hasil import
+  hanya diubah backend (Admin SDK).
 
 ### 2. `allowedAssistants`: email asisten yang diizinkan
 - **Fungsi:** mencegah sembarang orang mendaftar sebagai asisten. Registrasi asisten ditolak
@@ -68,8 +83,8 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   (1–500), `lat` (-90..90), `lng` (-180..180), `radiusMeter` (10–200), `mataKuliah` (daftar nama,
   maks. 10), `mataKuliahIds` (slug tiap mata kuliah, sama polanya dengan `classes.praktikumId`;
   panjang sama dengan `mataKuliah`), `graceMenit` (toleransi keterlambatan 0–120 menit atau `null`
-  = ikut default global; nilai final dikunci PM pada SRS-44; saat ini hanya disimpan dan dibaca lewat
-  `getLab`/`getLabLocation`, belum dipakai logika presensi), `namaKey` (ID dokumen indeks nama di
+  = ikut default global `settings/lateFee`; **dipakai backend** saat menghitung keterlambatan, lihat
+  bagian 11 `lateFees`), `namaKey` (ID dokumen indeks nama di
   `labNames`; lab lama yang belum pernah diubah belum punya), `status` (`aktif`/`arsip`),
   audit `dibuatOleh`, `dibuatPada`, `diperbaruiOleh`, `diperbaruiPada`, serta `diarsipkanOleh` dan
   `diarsipkanPada` saat diarsipkan. Dokumen lama yang hanya berisi `kode`, `nama`, `kapasitas`
@@ -108,7 +123,8 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   `labNames/{namaKey}` dengan `kode` dan tambahkan `namaKey` yang sama di dokumen lab-nya.
 
 ### 5. `classes`: kelas praktikum
-- **Fungsi:** mengelompokkan praktikan ke dalam Kelas A–E untuk sebuah praktikum. Kelas menjadi
+- **Fungsi:** mengelompokkan praktikan ke dalam kelas (kode satu huruf, mis. `A`, dan kelompok turunannya
+  dengan satu angka, mis. `A1`, `B2`; pola `^[A-Z][0-9]?$`) untuk sebuah praktikum. Kelas menjadi
   dasar pembuatan sesi, presensi, dan rekap.
 - **ID dokumen:** `{praktikumId}_{kode}`, misalnya `praktikum-ppk_A`. Karena ID-nya tetap, satu
   praktikum hanya bisa punya satu Kelas A, satu Kelas B, dan seterusnya.
@@ -135,8 +151,12 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   (`belum_dibuka` → `dibuka` → `ditutup`), `openedAt`, `closedAt`.
 - **Ditulis oleh:** asisten pengampu kelas, baik pembuat maupun partner. Keduanya mendengarkan
   dokumen yang sama, sehingga saat satu asisten membuka sesi, layar partnernya ikut berubah.
-  Status hanya bisa maju satu langkah, jadwal hanya bisa diubah selama sesi belum dibuka, dan
-  sesi hanya bisa dibuka pada jam yang dibooking (dicek dengan waktu server).
+  Jadwal hanya bisa diubah selama sesi belum dibuka, dan sesi hanya bisa dibuka pada jam yang
+  dibooking (dicek dengan waktu server).
+- **Penutupan sesi hanya lewat backend.** Perubahan `dibuka` → `ditutup` **ditolak rules** jika dari klien;
+  harus lewat `POST /api/sessions/close` (Admin SDK). Server menutup sesi sekaligus merekonsiliasi denda
+  seluruh presensi terlambat (`closedBy` = UID penutup), sehingga praktikan yang sempat offline saat
+  presensi tetap ditagih. Field tambahan yang ditulis server: `closedBy`.
 
 ### 7. `labBookings`: pemakaian lab
 - **Fungsi:** mencatat lab yang sudah dipakai pada tanggal dan jam tertentu. Dipakai untuk
@@ -152,7 +172,11 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 - **Fungsi:** menyimpan kode 5 karakter yang diumumkan asisten di kelas. Kode disimpan
   terpisah dari `sessions` agar praktikan tidak bisa membacanya langsung dari database.
 - **ID dokumen:** sama dengan ID sesi.
-- **Field:** `sessionId`, `asistenId` (yang membuka sesi), `kode`, `createdAt`.
+- **Field:** `sessionId`, `dibuatOleh` (UID asisten yang membuka sesi), `kode`, `expiresAt` (kode tidak
+  berlaku lagi setelahnya), `createdAt`.
+- **Data lama:** dokumen yang dibuat sebelum skema ini memakai `asistenId` dan tidak punya `expiresAt`/`dibuatOleh`.
+  Dokumen seperti itu tidak lolos rules presensi (fail closed), sehingga hanya aman untuk sesi lama yang sudah
+  ditutup. Sesi baru selalu menulis skema di atas.
 - **Ditulis oleh:** asisten pengampu saat membuka sesi. Kode tidak bisa diubah atau dihapus.
 
 ### 9. `attendances`: presensi
@@ -161,9 +185,14 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 - **ID dokumen:** `{sessionId}_{uid}`. Karena ID-nya tetap, satu praktikan hanya bisa punya
   satu presensi per sesi.
 - **Field:** `sessionId`, `kelasId`, `userId`, `nama`, `nim`, `waktuHadir` (waktu server),
-  `kode` (presensi mandiri) atau `manual` + `dicatatOleh` (presensi oleh asisten).
+  `kode`, `lokasi` {`lat`,`lng`}, `akurasiMeter`, `jarakMeter` (presensi mandiri) atau
+  `manual` + `dicatatOleh` (presensi oleh asisten).
+- **Validasi lokasi di server (rules):** jarak dihitung ulang dari `lokasi` ke koordinat lab sesi dan harus
+  di dalam `radiusMeter`; `akurasiMeter` harus 0–100 m (titik GPS yang sangat tidak akurat ditolak);
+  `jarakMeter` kiriman aplikasi hanya data tampilan dan wajib masuk akal (0 sampai radius + 10 m).
 - **Ditulis oleh:** praktikan dengan kode yang benar, atau asisten pengampu, dan hanya
-  selama sesi berstatus `dibuka`.
+  selama sesi berstatus `dibuka`. Dokumen tidak bisa diubah. **Status kehadiran tidak pernah diubah oleh
+  denda maupun pembayaran.**
 
 ### 10. `leaveRequests`: izin
 - **Fungsi:** pengajuan izin tidak hadir beserta keputusan asisten. Hasil klasifikasi AI
@@ -174,6 +203,76 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   `createdAt`.
 - **Ditulis oleh:** praktikan (mengajukan, mengajukan ulang setelah ditolak, membatalkan) dan
   asisten pengampu kelas (menerima atau menolak).
+
+### 11. `lateFees`: tagihan denda keterlambatan
+- **Fungsi:** satu dokumen = satu kejadian terlambat. Dibuat bila presensi dilakukan setelah
+  `waktuMulai` sesi + grace period. Presensi tepat waktu (sampai akhir grace period) tidak menghasilkan tagihan.
+- **ID dokumen:** `{sessionId}_{userId}` (sama dengan ID presensi). Karena ID-nya tetap, **satu kejadian
+  keterlambatan hanya bisa punya satu tagihan**; dibuat dalam transaksi yang mengecek keberadaannya.
+- **Field:** `invoiceNumber`, `eventType` (`late_attendance`), `sessionId`, `kelasId`, `labKode`, `praktikum`,
+  `ruangan`, `tanggalSesi`, `waktuMulaiSesi`, `userId`, `nama`, `nim` (identitas praktikan + sesi + presensi
+  terkait), `sessionStartMs`, `gracePeriodMinutes`, `attendedAt`, `attendedAtMs`, `lateMinutes`,
+  `minutesPastGrace`, `amount` (nominal tetap), `currency` (`IDR`), `status`, `attendanceStatus` (selalu `hadir`),
+  `paymentOrderId`, `paidAt`, `notifiedCreatedAt`, `paymentLockAt` (kunci sementara saat membuat transaksi),
+  `createdAt`, `updatedAt`; bila dibebaskan: `waivedBy`, `waivedAt`, `waivedReason`.
+- **Status:** `unpaid` (belum dibayar) → `pending` (transaksi Midtrans berjalan) → `paid` (lunas), atau kembali
+  `unpaid` bila pembayaran gagal/kedaluwarsa. `waived` = dibebaskan Aslab (hanya dari `unpaid`, lewat
+  `POST /api/late-fees/waive`; Aslab harus berwenang atas mata kuliah kelas tagihan). Di aplikasi: tombol
+  **Bebaskan** pada daftar tagihan di tab Denda Dashboard Aslab (muncul hanya untuk tagihan Belum Lunas,
+  dengan konfirmasi; praktikan menerima notifikasi).
+- **Konfigurasi denda:** grace period diambil berurutan dari `labs.graceMenit` → `sessions.gracePeriodMinutes`
+  → `settings/lateFee.gracePeriodMinutes` → default 15 menit. Nominal dari `settings/lateFee.amount`
+  (default Rp5.000). Semua dibaca server; klien tidak bisa menentukan nominal.
+- **Izin:** praktikan yang izinnya `diterima` tidak membuat presensi, tercatat tidak hadir dengan izin, dan
+  **tidak ditagih**. Keputusan izin tidak pernah mengubah catatan kehadiran menjadi hadir.
+- **Ditulis oleh:** **hanya backend** (`/api/late-fees/evaluate`, `/api/sessions/close`, `/api/late-fees/waive`,
+  `/api/payments/*`). Rules menolak semua create/update/delete dari klien.
+- **Dibaca oleh:** praktikan pemilik tagihan, asisten pengampu sesi, dan Aslab (Dashboard dan riwayat keuangan).
+
+### 12. `payments`: transaksi pembayaran (Midtrans Sandbox)
+- **Fungsi:** riwayat percobaan pembayaran denda. Satu tagihan bisa punya beberapa transaksi (mis. gagal lalu
+  dibayar ulang), tetapi hanya satu yang aktif.
+- **ID dokumen:** `orderId` unik (`PPK-<waktu>-<acak>`, maks. 50 karakter sesuai batas Midtrans).
+- **Field:** `orderId`, `invoiceId`, `invoiceNumber`, `userId`, `nama`, `nim`, `sessionId`, `kelasId`, `labKode`,
+  `praktikum`, `ruangan`, `tanggalSesi`, `waktuMulaiSesi`, `lateMinutes`, `amount`, `currency`,
+  `status` (`pending`/`success`/`failed`), `midtransStatus` (status mentah Midtrans), `paymentType`,
+  `snapToken`, `redirectUrl`, `transactionTime`, `expiresAt`, `paidAt`, `pendingNotified`, `createdAt`, `updatedAt`.
+- **Alur:** aplikasi → `POST /api/payments/create` (backend memakai Server Key, yang tidak pernah ada di aplikasi)
+  → halaman Snap Midtrans → webhook `POST /api/payments/webhook` (signature SHA-512 diverifikasi, lalu status
+  dikonfirmasi ulang ke Midtrans Status API dan nominal dicocokkan) → `payments` dan `lateFees` diperbarui dalam
+  satu transaksi yang idempoten → notifikasi ke praktikan. `POST /api/payments/sync` memverifikasi manual dengan
+  jalur yang sama. Status **tidak pernah** ditentukan dari klaim aplikasi.
+- **Ditulis oleh:** hanya backend. **Dibaca oleh:** praktikan pemilik transaksi dan Aslab.
+
+### 13. `enrollments`: satu kelas per mata kuliah
+- **Fungsi:** menjamin seorang praktikan hanya terdaftar di satu kelas untuk tiap mata kuliah.
+- **ID dokumen:** `{praktikumId}_{uid}`; dokumen yang sudah ada tidak bisa dibuat lagi.
+- **Field:** `praktikumId`, `praktikum`, `kelasId`, `kode`, `userId`, `nim`, `nama`, `updatedAt`.
+- **Ditulis oleh:** hanya backend (`/api/distribusi/*`), dalam transaksi bersama `classes.pesertaIds` dan
+  `users.kelasIds`. **Dibaca oleh:** praktikan pemilik, asisten, dan Aslab.
+
+### 14. `settings`: pengaturan global
+- **Fungsi:** konfigurasi kebijakan denda yang berlaku bila lab tidak punya `graceMenit` sendiri.
+- **Dokumen:** `settings/lateFee` dengan field `gracePeriodMinutes` (menit toleransi) dan `amount` (nominal denda
+  tetap, rupiah). Bila tidak ada, backend memakai default 15 menit dan Rp5.000.
+- **Ditulis oleh:** admin lewat Firebase Console. Klien tidak dapat membaca maupun menulis
+  (ditolak aturan default); hanya backend yang membacanya (di-cache beberapa menit untuk menghemat read).
+
+### 15. `pushTokens`: token notifikasi push
+- **Fungsi:** menyimpan token Expo Push perangkat pengguna agar notifikasi sampai walau aplikasi ditutup.
+- **ID dokumen:** UID pengguna.
+- **Field:** `token`, `platform` (`android`/`ios`), `namaDevice`, `email`, `diperbaruiPada`.
+- **Ditulis oleh:** pemilik UID sendiri (praktikan/asisten). Hanya pemilik yang bisa membaca tokennya;
+  pengiriman lintas pengguna dilakukan backend (`/api/notifications/send`) yang membaca token lewat Admin SDK.
+
+### 16. `users/{uid}/notifications`: kotak masuk notifikasi
+- **Fungsi:** riwayat notifikasi (tagihan denda baru, pembayaran berhasil/gagal/menunggu, denda dibebaskan,
+  pengumuman Asprak) yang bisa dilihat dan diketuk di aplikasi.
+- **ID dokumen:** otomatis.
+- **Field:** `judul`, `isi`, `data` (`layar`, `id`, `orderId`, `penting`), `dibaca`, `penting`, `dibuatPada`.
+- **Ditulis oleh:** backend untuk notifikasi sistem dan lintas pengguna; pemilik hanya boleh menandai
+  `dibaca: true` dan menghapus notifikasi biasa berumur ≥ 3 hari. Notifikasi `penting` (tagihan dan pembayaran)
+  tidak bisa dihapus dari klien, sehingga riwayat tetap ada setelah aplikasi ditutup dan dibuka kembali.
 
 ## Pemetaan evaluasi Sprint 2
 
@@ -195,6 +294,17 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 | 14 | Jam yang sudah dibooking tidak bisa dipilih | Form membaca `labBookings` dan menonaktifkan jam yang terpakai atau sudah lewat |
 | 15 | Dropdown kelas dan ruangan lab | Form sesi: dropdown Kelas, Ruangan Lab, dan Jam |
 
+## Pemetaan kebutuhan Sprint 4
+
+| # | Kebutuhan | Penyelesaian |
+|---|---|---|
+| 1 | Aslab mengelola lab dan distribusi | Peran `aslab`; koleksi `labs`/`labNames`; backend `/api/distribusi/*` (import praktikan dan asprak terpisah, pindah anggota) dengan cakupan mata kuliah |
+| 2 | Dashboard Aslab | Membaca `labs`, `classes`, `sessions`, `lateFees` (filter hari/minggu/bulan) |
+| 3 | Asprak mengelola sesi | Rules `sessions`: Asprak membuka sesi; penutupan lewat backend; sinkron real-time |
+| 4 | Keterlambatan dan denda | `lateFees` (ID `{sessionId}_{userId}` = satu tagihan per kejadian), grace period dari `labs`/`settings`, izin diterima = bebas denda |
+| 5 | Payment gateway | `payments` + backend Midtrans (create, webhook, sync); verifikasi signature dan Status API |
+| 6 | Notifikasi dan riwayat | `users/{uid}/notifications` (penting, tidak terhapus), riwayat dari `payments` |
+
 ## Catatan desain
 
 - **Data disalin, bukan di-JOIN.** `nama` dan `nim` ikut disimpan di `attendances`,
@@ -206,6 +316,11 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 - **Bentrok jadwal praktikan dicek aplikasi.** Rules Firestore tidak bisa menjalankan query,
   jadi pengecekan peserta yang mengikuti dua kelas pada jam yang sama dilakukan aplikasi
   sebelum menyimpan.
+- **Backend sebagai penulis tepercaya.** Data yang menyangkut uang dan kepemilikan (`lateFees`, `payments`,
+  `enrollments`, `classes`) tidak bisa ditulis klien sama sekali; backend memakai Admin SDK sehingga rules
+  tidak berlaku bagi backend, dan otorisasi backend dilakukan manual (verifikasi ID token + cek peran + cakupan).
+- **Rules juga menghitung read.** Setiap `get()`/`exists()` di rules dihitung sebagai satu pembacaan dokumen
+  (lihat `docs/OPTIMASI_READ_FIRESTORE.md`).
 - **Koleksi lain ditolak.** Aturan default di `firestore.rules` menolak baca dan tulis ke
   koleksi yang tidak terdaftar di atas.
 
@@ -215,7 +330,17 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
    `firebase.json`). Indeks `users (role, nim)` dan `users (role, nama)` dibutuhkan untuk
    pencarian praktikan. Cara lain: tempel isi `firestore.rules` di Console → Firestore → Rules,
    dan buat dua indeks itu di Console → Firestore → Indexes.
-2. **Isi koleksi `labs`**: cara termudah lewat aplikasi (login sebagai Aslab → Master Lab → Tambah Lab
+   **Deploy ulang rules setiap ada perubahan**, termasuk batas akurasi GPS presensi dan larangan menutup
+   sesi dari klien.
+   Backend (`backend/`) di-deploy terpisah ke Vercel; isi `MIDTRANS_SERVER_KEY` dan
+   `FIREBASE_SERVICE_ACCOUNT_JSON` di environment variable server, lalu isi `EXPO_PUBLIC_PAYMENT_API_URL`
+   di aplikasi (**wajib**: penutupan sesi kini hanya lewat backend).
+2. **Buat akun Aslab dan pengaturan denda (Console):**
+   - Akun Aslab: buat user di Authentication, lalu dokumen `users/{uid}` dengan `nama`, `email`,
+     `role: "aslab"`, dan `praktikumIds` (daftar slug mata kuliah, atau `["*"]` untuk semua) atau `labCodes`.
+   - Pengaturan denda (opsional): dokumen `settings/lateFee` dengan `gracePeriodMinutes` (number) dan
+     `amount` (number, rupiah). Tanpa dokumen ini backend memakai 15 menit dan Rp5.000.
+3. **Isi koleksi `labs`**: cara termudah lewat aplikasi (login sebagai Aslab → Master Lab → Tambah Lab
    atau Bulk Lab). Alternatif manual di Console → Firestore → *Start collection* `labs`, dengan empat
    dokumen berikut (field lain bisa dilengkapi Aslab lewat layar Ubah Lab):
 
@@ -226,6 +351,6 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
    | `D` | `D` | `Lab D` | 40 |
    | `AP` | `AP` | `Lab AP` | 40 |
 
-3. **Data lama:** kelas yang dibuat sebelum perubahan ini (nama bebas, satu asisten) dan sesi
+4. **Data lama:** kelas yang dibuat sebelum perubahan ini (nama bebas, satu asisten) dan sesi
    tanpa lab tetap terbaca, tetapi tidak bisa diberi partner atau diubah jadwalnya. Untuk data
    uji, sebaiknya hapus kelas dan sesi lama, lalu buat ulang lewat aplikasi.

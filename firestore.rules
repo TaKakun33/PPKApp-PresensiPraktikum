@@ -46,6 +46,10 @@ service cloud.firestore {
 
     // Validasi lokasi presensi di SERVER (SRS-27): jarak dihitung dari koordinat yang dikirim
     // perangkat ke koordinat lab sesi, bukan dari angka jarakMeter kiriman aplikasi.
+    // Akurasi GPS dibatasi <= 100 m (BATAS_AKURASI_GPS_METER di src/lib/constants.ts) supaya titik dengan
+    // akurasi sangat buruk tidak lolos hanya karena "kebetulan" jatuh di dalam radius. jarakMeter kiriman
+    // aplikasi hanya dipakai sebagai data tampilan, tetapi wajib masuk akal (0..radius + toleransi 10 m
+    // untuk selisih haversine vs bidang datar dan pembulatan).
     // Pendekatan bidang datar (akurat untuk radius <= 200 m): 1 derajat lintang = 111.320 m,
     // 1 derajat bujur = 110.480 m (cos 7 derajat LS, area Semarang). Dibandingkan dalam kuadrat
     // supaya tidak perlu akar.
@@ -59,7 +63,10 @@ service cloud.firestore {
         && d.lokasi.lng is number
         && d.akurasiMeter is number
         && d.akurasiMeter >= 0
+        && d.akurasiMeter <= 100.0
         && d.jarakMeter is number
+        && d.jarakMeter >= 0
+        && d.jarakMeter <= lab.radiusMeter + 10
         && dLat * dLat + dLng * dLng <= lab.radiusMeter * lab.radiusMeter;
     }
 
@@ -194,8 +201,7 @@ service cloud.firestore {
     // - Buat : registrasi dokumen milik uid sendiri. Praktikan: NIM wajib & sudah diklaim di
     //          nimIndex pada batch yang sama (kelasIds kosong).
     //          Asisten: hanya jika email Auth-nya ada di allowedAssistants (tanpa NIM/kelasIds).
-    // - Ubah : asisten hanya field kelasIds praktikan (perubahan dibatasi maksimal satu kelas
-    //          per operasi); pengguna hanya namanya sendiri.
+    // - Ubah : pengguna hanya namanya sendiri. kelasIds hanya diubah backend Admin SDK.
     // - Hapus: tidak boleh.
     match /users/{uid} {
       // Privasi (P1-04): setiap pengguna membaca profil sendiri; Asisten/Praktikan hanya boleh membaca
@@ -487,6 +493,9 @@ service cloud.firestore {
         && jadwalValid(request.resource.data)
         && bookingSahUntuk(sessionId, request.resource.data);
 
+      // PENUTUPAN SESI (dibuka -> ditutup) TIDAK diizinkan dari klien: hanya backend (Admin SDK, melewati rules)
+      // lewat POST /api/sessions/close, supaya denda keterlambatan SELALU direkonsiliasi saat sesi ditutup
+      // (praktikan yang sempat offline saat presensi tetap ditagih). Lihat closeSessionAndEvaluateLateFeesServer.
       allow update: if isAsisten()
         && isPengampuKelas(resource.data.kelasId)
         && request.resource.data.asistenId == resource.data.asistenId
@@ -498,7 +507,6 @@ service cloud.firestore {
         && (
           request.resource.data.status == resource.data.status
           || (resource.data.status == 'belum_dibuka' && request.resource.data.status == 'dibuka')
-          || (resource.data.status == 'dibuka' && request.resource.data.status == 'ditutup')
         )
         && (
           resource.data.status != 'ditutup'
@@ -535,9 +543,6 @@ service cloud.firestore {
         )
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['closedAt'])
-          || (resource.data.status == 'dibuka'
-              && request.resource.data.status == 'ditutup'
-              && request.resource.data.closedAt == request.time)
         );
 
       // Catatan: larangan menghapus sesi yang sudah punya izin dicek di aplikasi (rules tidak bisa query).
@@ -796,7 +801,7 @@ service cloud.firestore {
     // Notifikasi biasa otomatis dihapus setelah 3 hari; notifikasi penting dari asisten tetap disimpan.
     match /users/{uid}/notifications/{notifId} {
       // Asisten/Praktikan hanya dapat membaca riwayat notifikasinya sendiri.
-      allow read: if hasOperationalRole() && request.auth.uid == uid;
+      allow read: if (hasOperationalRole() || isAslab()) && request.auth.uid == uid;
 
       // Privasi (P1-04): klien hanya boleh membuat notifikasi pada kotak masuk miliknya sendiri.
       // Notifikasi dari Asprak/sistem ke pengguna lain ditulis oleh backend Admin SDK.
@@ -810,14 +815,14 @@ service cloud.firestore {
         && request.resource.data.dibuatPada == request.time;
 
       // Pemilik Asisten/Praktikan hanya boleh mengubah status `dibaca` menjadi true.
-      allow update: if hasOperationalRole()
+      allow update: if (hasOperationalRole() || isAslab())
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dibaca'])
         && request.resource.data.dibaca == true;
 
       // Penghapusan otomatis hanya diizinkan oleh pemilik Asisten/Praktikan untuk notifikasi biasa (>= 3 hari).
       // Notifikasi penting dari asisten (`penting == true`) dilindungi dari penghapusan.
-      allow delete: if hasOperationalRole()
+      allow delete: if (hasOperationalRole() || isAslab())
         && request.auth.uid == uid
         && resource.data.get('penting', false) == false
         && request.time >= resource.data.dibuatPada + duration.value(3, 'd');

@@ -3,7 +3,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router, type Href } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import EmptyState from '../components/EmptyState';
@@ -27,7 +27,7 @@ import {
   type FilterWaktuDashboard,
   type LabStatusItem,
 } from '../services/aslabDashboardService';
-import type { LateFeeInvoice } from '../services/lateFeeService';
+import { bebaskanDenda, type LateFeeInvoice } from '../services/lateFeeService';
 import { slugPraktikum } from '../services/classService';
 import { labelTanggal, labelWaktu } from '../services/sessionService';
 
@@ -278,6 +278,8 @@ export default function AslabDashboardScreen() {
   const [bukaBerikutnya, setBukaBerikutnya] = useState(false);
   const [bukaRiwayat, setBukaRiwayat] = useState(false);
   const [bukaDenda, setBukaDenda] = useState(false);
+  // ID tagihan yang sedang dibebaskan (menonaktifkan tombolnya selama permintaan ke server berjalan).
+  const [membebaskanId, setMembebaskanId] = useState<string | null>(null);
   const [labTerbuka, setLabTerbuka] = useState<string | null>(null);
   const [bukaLab, setBukaLab] = useState(false);
   const [bagian, setBagian] = useState<BagianDashboard>('sesi');
@@ -286,6 +288,36 @@ export default function AslabDashboardScreen() {
     const timer = setInterval(() => setSekarangMs(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
+
+  // Bebaskan denda (hanya tagihan "Belum Lunas"): konfirmasi dulu, lalu panggil backend. Daftar dan ringkasan
+  // otomatis diperbarui karena dashboard mendengarkan koleksi lateFees secara real-time.
+  const konfirmasiBebaskan = (inv: LateFeeInvoice) => {
+    if (membebaskanId) return;
+    Alert.alert(
+      'Bebaskan denda?',
+      `${inv.nama || 'Praktikan'} (${inv.nim || '—'}) · ${formatRupiah(inv.amount)}\n\n` +
+        'Tagihan ditandai Dibebaskan dan praktikan diberi tahu. Status kehadiran tidak berubah, dan ' +
+        'tindakan ini tidak bisa dibatalkan dari aplikasi.',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Bebaskan',
+          style: 'destructive',
+          onPress: () => {
+            setMembebaskanId(inv.id);
+            bebaskanDenda(inv.id)
+              .catch((e: unknown) => {
+                Alert.alert(
+                  'Gagal membebaskan denda',
+                  e instanceof Error ? e.message : 'Terjadi kesalahan. Coba lagi.',
+                );
+              })
+              .finally(() => setMembebaskanId(null));
+          },
+        },
+      ],
+    );
+  };
 
   useEffect(() => {
     if (!profile || profile.role !== 'aslab') return;
@@ -650,6 +682,24 @@ export default function AslabDashboardScreen() {
                             >
                               {st.label}
                             </Text>
+                            {inv.status === 'unpaid' ? (
+                              <Pressable
+                                onPress={() => konfirmasiBebaskan(inv)}
+                                disabled={membebaskanId !== null}
+                                style={({ pressed }) => [
+                                  styles.bebaskanBtn,
+                                  (pressed || membebaskanId !== null) && styles.pressed,
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Bebaskan denda ${inv.nama || 'praktikan'}`}
+                              >
+                                {membebaskanId === inv.id ? (
+                                  <ActivityIndicator size="small" color={colors.primaryText} />
+                                ) : (
+                                  <Text style={styles.bebaskanText}>Bebaskan</Text>
+                                )}
+                              </Pressable>
+                            ) : null}
                           </View>
                         </View>
                       );
@@ -895,6 +945,19 @@ const styles = StyleSheet.create({
   fineRowRight: { alignItems: 'flex-end', gap: 1 },
   fineRowAmount: { fontSize: 12.5, fontFamily: font.bold, color: colors.text },
   fineRowStatus: { fontSize: 10.5, fontFamily: font.semibold },
+  bebaskanBtn: {
+    marginTop: 4,
+    minWidth: 72,
+    minHeight: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  bebaskanText: { fontSize: 11, fontFamily: font.bold, color: colors.primaryText },
   labCard: {
     backgroundColor: colors.card,
     borderWidth: 1,

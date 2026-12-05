@@ -112,7 +112,10 @@ export default function ImportPraktikanScreen() {
 
   const unduhTemplate = async () => {
     try {
-      await bagikanTemplate('praktikan');
+      const tujuan = await bagikanTemplate('praktikan');
+      if (tujuan === 'folder') {
+        Alert.alert('Template tersimpan', 'File template_import_praktikan.xlsx sudah tersimpan di folder yang kamu pilih.');
+      }
     } catch (e) {
       Alert.alert('Gagal', (e as Error)?.message ?? 'Template tidak dapat dibuat.');
     }

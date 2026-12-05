@@ -666,13 +666,23 @@ test('Lab yang diarsipkan tidak menghentikan sesi yang sudah dijadwalkan di lab 
     diperbaruiOleh: ASLAB_UID,
     diperbaruiPada: serverTimestamp(),
   }));
-  // Sesi lama di lab arsip tetap terbaca dan statusnya masih bisa ditutup (tidak memanggil jadwalValid).
+  // Sesi lama di lab arsip tetap terbaca. Penutupan sesi kini hanya lewat backend (Admin SDK), jadi dari
+  // klien ditolak walau labnya diarsipkan.
   const asisten = dbFor(ASISTEN_UID);
   assert.equal((await assertSucceeds(getDoc(doc(asisten, 'sessions', SESI_ID)))).exists(), true);
-  await assertSucceeds(updateDoc(doc(asisten, 'sessions', SESI_ID), {
+  await assertFails(updateDoc(doc(asisten, 'sessions', SESI_ID), {
     status: 'ditutup',
     closedAt: serverTimestamp(),
   }));
+});
+
+test('Asprak tidak dapat menutup sesi dari klien (hanya backend yang merekonsiliasi denda)', async () => {
+  const asisten = dbFor(ASISTEN_UID);
+  await assertFails(updateDoc(doc(asisten, 'sessions', SESI_ID), {
+    status: 'ditutup',
+    closedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(asisten, 'sessions', SESI_ID), { closedAt: serverTimestamp() }));
 });
 
 test('Aslab dapat membaca classes (Dashboard Aslab, SRS-42) tetapi tidak dapat mengubahnya', async () => {
@@ -888,6 +898,28 @@ test('Praktikan dapat membuat presensi sendiri saat seluruh syarat valid', async
   const snapshot = await assertSucceeds(getDoc(ref));
   assert.equal(snapshot.exists(), true);
   assert.equal(snapshot.data().userId, PRAKTIKAN_UID);
+});
+
+test('Presensi ditolak bila akurasi GPS lebih buruk dari 100 m atau jarakMeter tidak masuk akal', async () => {
+  const db = dbFor(PRAKTIKAN_UID);
+  const dasar = {
+    sessionId: SESI_ID,
+    kelasId: KELAS_ID,
+    userId: PRAKTIKAN_UID,
+    nama: 'Praktikan Satu',
+    nim: '1234567890',
+    waktuHadir: serverTimestamp(),
+    kode: 'A1B2C',
+    lokasi: { lat: -7.05, lng: 110.44 },
+    akurasiMeter: 5,
+    jarakMeter: 0,
+  };
+  const ref = doc(db, 'attendances', ATTENDANCE_ID);
+  await assertFails(setDoc(ref, { ...dasar, akurasiMeter: 5000 }));
+  await assertFails(setDoc(ref, { ...dasar, akurasiMeter: 101 }));
+  await assertFails(setDoc(ref, { ...dasar, jarakMeter: 5000 }));
+  await assertFails(setDoc(ref, { ...dasar, jarakMeter: -1 }));
+  await assertSucceeds(setDoc(ref, { ...dasar, akurasiMeter: 100 }));
 });
 
 test('Praktikan tidak dapat membuat atau membaca attendance pengguna lain', async () => {

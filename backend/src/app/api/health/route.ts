@@ -30,6 +30,7 @@ export async function GET() {
       'POST /api/sessions/close',
       'POST /api/late-fees/evaluate',
       'POST /api/late-fees/notify',
+      'POST /api/late-fees/waive',
       'POST /api/payments/create',
       'POST /api/payments/webhook',
       'POST /api/payments/sync',

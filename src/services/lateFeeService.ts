@@ -418,3 +418,33 @@ export function subscribeAllLateFees(
     },
   );
 }
+
+/**
+ * Aslab membebaskan tagihan denda yang masih `unpaid` lewat backend (`POST /api/late-fees/waive`).
+ * Status kehadiran praktikan tidak berubah. Melempar Error berisi pesan dari server bila ditolak.
+ */
+export async function bebaskanDenda(invoiceId: string, alasan?: string): Promise<void> {
+  if (!invoiceId) throw new Error('ID tagihan wajib diisi.');
+  if (!PAYMENT_API_BASE) {
+    throw new Error('URL backend pembayaran (EXPO_PUBLIC_PAYMENT_API_URL) belum diatur.');
+  }
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sesi login tidak aktif.');
+  const token = await withTimeout(getIdToken(user), 8000);
+  const response = await withTimeout(
+    fetch(`${PAYMENT_API_BASE}/api/late-fees/waive`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ invoiceId, alasan: alasan?.trim() || undefined }),
+    }),
+    LATE_FEE_TIMEOUT_MS,
+  );
+  const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+  if (!response.ok || !body?.ok) {
+    throw new Error(body?.message || 'Gagal membebaskan denda di server.');
+  }
+}
