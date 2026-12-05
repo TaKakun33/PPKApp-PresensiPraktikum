@@ -269,13 +269,8 @@ export async function openSession(sessionId: string, asistenId: string): Promise
       if (d.id === sessionId) continue;
       const sesiLain = { ...(d.data() as Session), id: d.id };
       if (sesiLupaDitutup(sesiLain)) {
-        await withTimeout(
-          updateDoc(doc(db, "sessions", d.id), {
-            status: "ditutup" as StatusSesi,
-            closedAt: serverTimestamp(),
-          }),
-          8000
-        ).catch(() => {});
+        // Penutupan sesi hanya lewat backend (rules menolak dibuka -> ditutup dari klien) agar denda direkonsiliasi.
+        await tutupSesiLewatBackend(d.id).catch(() => false);
         continue;
       }
       throw new Error(
@@ -345,20 +340,20 @@ async function tutupSesiLewatBackend(sessionId: string): Promise<boolean> {
 
 /** Tutup sesi yang sedang dibuka sekaligus rekonsiliasi seluruh denda keterlambatan di server. */
 export async function closeSession(sessionId: string, asistenId: string): Promise<void> {
-  const { ref, sesi } = await getOwnedSession(sessionId, asistenId);
+  const { sesi } = await getOwnedSession(sessionId, asistenId);
   if (sesi.status !== "dibuka") {
     throw new Error("Hanya sesi yang sedang dibuka yang bisa ditutup.");
   }
 
-  // Utamakan penutupan melalui backend agar seluruh presensi terlambat dievaluasi ulang secara tepercaya.
-  if (BACKEND_API_BASE) {
-    await tutupSesiLewatBackend(sessionId);
-    return;
+  // Penutupan sesi WAJIB lewat backend: server menutup sesi sekaligus merekonsiliasi denda semua presensi
+  // terlambat (termasuk praktikan yang sempat offline saat presensi). firestore.rules menolak penutupan dari
+  // klien, jadi tidak ada lagi jalur fallback langsung ke Firestore.
+  const ok = await tutupSesiLewatBackend(sessionId);
+  if (!ok) {
+    throw new Error(
+      "Server tidak dapat dihubungi (EXPO_PUBLIC_PAYMENT_API_URL belum diatur atau sesi login berakhir). Sesi belum ditutup."
+    );
   }
-
-  await tungguTulis(
-    updateDoc(ref, { status: "ditutup" as StatusSesi, closedAt: serverTimestamp() })
-  );
 }
 
 /** Sesi `dibuka` yang lupa ditutup: sudah lewat 1 jam dari jam selesai jadwalnya. */
@@ -389,14 +384,8 @@ export async function tutupSesiLupaDitutup(sesi: Session[]): Promise<void> {
         return true;
       })
       .map(async (item) => {
-        if (BACKEND_API_BASE) {
-          const ok = await tutupSesiLewatBackend(item.id).catch(() => false);
-          if (ok) return;
-        }
-        await withTimeout(
-          updateDoc(doc(db, "sessions", item.id), { status: "ditutup" as StatusSesi, closedAt: serverTimestamp() }),
-          15000,
-        ).catch(() => {});
+        // Tanpa fallback ke Firestore langsung: rules menolaknya. Kalau gagal, dicoba lagi setelah jeda.
+        await tutupSesiLewatBackend(item.id).catch(() => false);
       })
   );
 }
