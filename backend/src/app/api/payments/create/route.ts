@@ -6,18 +6,26 @@ import { createSnapTransaction, generatePaymentOrderId } from '../../../../lib/m
 
 export const runtime = 'nodejs';
 
-const EXPIRY_MINUTES = 60;
-const PAYMENT_LOCK_MS = 30_000;
+const EXPIRY_MINUTES = 60; // Batas waktu pembayaran Midtrans Snap (60 menit).
+const PAYMENT_LOCK_MS = 30_000; // anti race-condition saat membuat transaksi (30 detik).
 
+/** Menangani preflight CORS request dari klien. */
 export async function OPTIONS() {
   return optionsResponse();
 }
 
+/**
+ * Handler `POST /api/payments/create` untuk membuat transaksi pembayaran denda di Midtrans Snap.
+ * Memverifikasi kepemilikan tagihan dari Firestore (bukan nominal dari klien), menggunakan ulang
+ * transaksi pending yang masih aktif, dan memasang kunci `paymentLockAt` agar tidak terjadi order ganda.
+ */
 export async function POST(req: Request) {
   try {
+    // 1. Verifikasi Firebase ID Token pengguna yang memanggil endpoint.
     const decoded = await verifyRequestUser(req);
     const uid = decoded.uid;
 
+    // 2. Validasi parameter `invoiceId` dari body JSON.
     const body = (await req.json().catch(() => ({}))) as { invoiceId?: unknown };
     const invoiceId = typeof body.invoiceId === 'string' ? body.invoiceId.trim() : '';
     if (!invoiceId) {
@@ -49,6 +57,7 @@ export async function POST(req: Request) {
 
     // Transaksi atomik: cegah race condition 2 permintaan paralel membuat 2 order Midtrans untuk 1 tagihan.
     const gate = await db.runTransaction(async (tx) => {
+      // 3. Pastikan tagihan ada, milik pemanggil sendiri, belum lunas/dibebaskan, dan nominalnya valid.
       const invSnap = await tx.get(invRef);
       if (!invSnap.exists) {
         throw new HttpError(404, 'payment/invoice-not-found', 'Tagihan denda tidak ditemukan.');
@@ -91,6 +100,7 @@ export async function POST(req: Request) {
         }
       }
 
+      // 4. Cek kunci sementara: jika request lain sedang membuat transaksi, balas 409 Conflict.
       const lockMs = inv.paymentLockAt?.toMillis?.() ?? 0;
       if (lockMs > 0 && Date.now() - lockMs < PAYMENT_LOCK_MS) {
         throw new HttpError(
@@ -100,6 +110,7 @@ export async function POST(req: Request) {
         );
       }
 
+      // Pasang kunci sebelum memanggil Midtrans API di luar transaksi.
       tx.update(invRef, {
         paymentLockAt: Timestamp.now(),
         updatedAt: FieldValue.serverTimestamp(),
@@ -108,6 +119,7 @@ export async function POST(req: Request) {
       return { kind: 'create' as const, inv, amount };
     });
 
+    // Jika transaksi pending lama masih aktif, langsung kembalikan URL Snap yang sama (reused: true).
     if (gate.kind === 'reuse') {
       return jsonResponse({
         ok: true,
@@ -118,6 +130,7 @@ export async function POST(req: Request) {
       });
     }
 
+    // 5. Panggil Midtrans Snap API untuk mendapatkan `token` & `redirectUrl` pembayaran.
     const { inv, amount } = gate;
     const userSnap = await db.collection('users').doc(uid).get();
     const userData = (userSnap.data() ?? {}) as { nama?: string; email?: string; nim?: string };
@@ -136,10 +149,12 @@ export async function POST(req: Request) {
         durationMinutes: EXPIRY_MINUTES,
       });
     } catch (snapErr) {
+      // Jika panggilan ke Midtrans gagal, lepaskan kunci agar praktikan bisa langsung mencoba lagi.
       await invRef.update({ paymentLockAt: FieldValue.delete() }).catch(() => {});
       throw snapErr;
     }
 
+    // 6. Simpan catatan transaksi di `payments/{orderId}` dan ubah `lateFees/{invoiceId}` menjadi `pending`.
     const now = FieldValue.serverTimestamp();
     const expiresAt = Timestamp.fromMillis(Date.now() + EXPIRY_MINUTES * 60_000);
 

@@ -35,7 +35,9 @@ export async function applyVerifiedMidtransStatus(
   const db = getAdminDb();
   const payRef = db.collection('payments').doc(orderId);
 
+  // Jalankan seluruh pembacaan & pembaruan dalam satu transaksi Firestore agar atomik dan aman dari duplikasi.
   const txResult = await db.runTransaction(async (tx) => {
+    // 1. Ambil dokumen transaksi dari koleksi `payments/{orderId}`.
     const paySnap = await tx.get(payRef);
     if (!paySnap.exists) {
       return {
@@ -61,6 +63,7 @@ export async function applyVerifiedMidtransStatus(
       pendingNotified?: boolean;
     };
 
+    // 2. Validasi nominal dari Midtrans harus sama persis dengan nominal di database (cegah manipulasi).
     const expectedAmount = Math.round(Number(payData.amount));
     const reportedAmount = Math.round(Number(midtrans.gross_amount));
     if (!Number.isFinite(reportedAmount) || reportedAmount !== expectedAmount) {
@@ -71,6 +74,7 @@ export async function applyVerifiedMidtransStatus(
       );
     }
 
+    // 3. Petakan status mentah Midtrans -> status aplikasi ('pending' | 'success' | 'failed') dan baca tagihan terkait.
     const nextStatus = mapMidtransStatus(midtrans.transaction_status, midtrans.fraud_status);
     const invRef = db.collection('lateFees').doc(payData.invoiceId);
     const invSnap = await tx.get(invRef);
@@ -92,12 +96,15 @@ export async function applyVerifiedMidtransStatus(
       };
     }
 
+    // 4. Cek apakah ada perubahan status atau metode pembayaran baru yang perlu diberitahukan.
     const statusChanged = payData.status !== nextStatus;
     const rawTrxChanged = (payData.midtransStatus ?? '') !== (midtrans.transaction_status ?? '');
     const paymentType = midtrans.payment_type ?? payData.paymentType ?? null;
+    // Tandai jika praktikan sudah memilih metode bayar (mis. VA/QRIS) namun belum melunasi.
     const newlyNeedsAction =
       nextStatus === 'pending' && Boolean(midtrans.payment_type) && !payData.pendingNotified;
 
+    // Jika tidak ada perubahan apa pun, hentikan lebih awal agar tidak menulis ulang Firestore (idempoten).
     if (!statusChanged && !rawTrxChanged && !newlyNeedsAction) {
       return {
         found: true as const,
@@ -111,6 +118,7 @@ export async function applyVerifiedMidtransStatus(
       };
     }
 
+    // 5. Perbarui dokumen `payments/{orderId}`.
     const now = FieldValue.serverTimestamp();
     const paymentUpdate: Record<string, unknown> = {
       status: nextStatus,
@@ -127,10 +135,12 @@ export async function applyVerifiedMidtransStatus(
     }
     tx.update(payRef, paymentUpdate);
 
+    // 6. Sinkronkan status dokumen `lateFees/{invoiceId}` (abaikan jika sudah lunas atau dibebaskan).
     if (invSnap.exists && invData) {
       const invoiceAlreadySettled = invData.status === 'paid' || invData.status === 'waived';
       if (!invoiceAlreadySettled) {
         if (nextStatus === 'success') {
+          // Lunas -> tandai tagihan sebagai 'paid' beserta waktu bayar.
           tx.update(invRef, {
             status: mapInvoiceStatusFromPayment('success'),
             paymentOrderId: orderId,
@@ -138,6 +148,7 @@ export async function applyVerifiedMidtransStatus(
             updatedAt: now,
           });
         } else if (!invData.paymentOrderId || invData.paymentOrderId === orderId) {
+          // Jika gagal/expired, kosongkan paymentOrderId dan kembalikan ke 'unpaid' agar bisa bayar ulang.
           tx.update(invRef, {
             status: mapInvoiceStatusFromPayment(nextStatus),
             paymentOrderId: nextStatus === 'failed' ? null : orderId,
@@ -147,6 +158,7 @@ export async function applyVerifiedMidtransStatus(
       }
     }
 
+    // 7. Tentukan jenis notifikasi yang perlu dikirim setelah transaksi commit (hanya sekali per perubahan).
     let notifyKind: NotifyKind = null;
     if (statusChanged && nextStatus === 'success') notifyKind = 'success';
     else if (statusChanged && nextStatus === 'failed') notifyKind = 'failed';
@@ -174,6 +186,7 @@ export async function applyVerifiedMidtransStatus(
     };
   }
 
+  // 8. Kirim notifikasi kotak masuk & Expo Push di luar transaksi Firestore (hanya bila status berubah).
   if (txResult.notifyKind && txResult.userId && txResult.invoiceId) {
     const nominalTeks = formatRupiahServer(txResult.amount);
     if (txResult.notifyKind === 'success') {
