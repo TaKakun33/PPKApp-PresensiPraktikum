@@ -5,17 +5,19 @@ import { applyVerifiedMidtransStatus } from '../../../../lib/paymentProcessor';
 
 export const runtime = 'nodejs';
 
+/** Menangani preflight CORS request dari klien. */
 export async function OPTIONS() {
   return optionsResponse();
 }
 
 /**
- * Verifikasi & sinkronisasi status transaksi langsung dari server backend ke Midtrans Status API.
- * Status tetap 100% ditentukan oleh hasil verifikasi server ke Midtrans (bukan klaim dari client),
- * memakai fungsi transaksi idempoten yang sama dengan webhook.
+ * Handler `POST /api/payments/sync` untuk verifikasi & sinkronisasi status transaksi langsung ke Midtrans Status API.
+ * Dipakai sebagai cadangan bila webhook tertunda atau setelah praktikan menutup halaman Snap;
+ * status akhir tetap 100% ditentukan oleh hasil cek server ke Midtrans (bukan klaim dari klien).
  */
 export async function POST(req: Request) {
   try {
+    // 1. Verifikasi Firebase ID Token pemanggil (hanya pemilik transaksi yang boleh sinkronisasi).
     const decoded = await verifyRequestUser(req);
     const uid = decoded.uid;
 
@@ -28,6 +30,7 @@ export async function POST(req: Request) {
     let orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
     const invoiceId = typeof body.invoiceId === 'string' ? body.invoiceId.trim() : '';
 
+    // 2. Jika klien hanya mengirim `invoiceId`, cari `paymentOrderId` terakhir dari dokumen `lateFees`.
     if (!orderId && invoiceId) {
       const invSnap = await db.collection('lateFees').doc(invoiceId).get();
       if (!invSnap.exists) {
@@ -44,6 +47,7 @@ export async function POST(req: Request) {
       throw new HttpError(400, 'payment/missing-order-id', 'orderId transaksi tidak ditemukan.');
     }
 
+    // 3. Pastikan dokumen transaksi `payments/{orderId}` ada dan benar-benar milik pemanggil.
     const paySnap = await db.collection('payments').doc(orderId).get();
     if (!paySnap.exists) {
       throw new HttpError(404, 'payment/not-found', 'Data transaksi pembayaran tidak ditemukan.');
@@ -54,6 +58,7 @@ export async function POST(req: Request) {
       throw new HttpError(403, 'payment/forbidden', 'Anda tidak berhak memverifikasi transaksi pengguna lain.');
     }
 
+    // 4. Tanyakan status terbaru langsung ke Midtrans Status API.
     let verifiedStatus;
     try {
       verifiedStatus = await fetchMidtransStatus(orderId);
@@ -86,6 +91,7 @@ export async function POST(req: Request) {
       });
     }
 
+    // 5. Terapkan status terverifikasi ke Firestore (`payments` & `lateFees`) secara atomik + kirim notif.
     const outcome = await applyVerifiedMidtransStatus(orderId, verifiedStatus);
     return jsonResponse({ ok: true, ...outcome });
   } catch (err) {

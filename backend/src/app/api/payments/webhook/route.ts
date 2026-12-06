@@ -10,10 +10,12 @@ import { applyVerifiedMidtransStatus } from '../../../../lib/paymentProcessor';
 
 export const runtime = 'nodejs';
 
+/** Menangani preflight CORS request. */
 export async function OPTIONS() {
   return optionsResponse();
 }
 
+/** Health check `GET /api/payments/webhook` untuk memastikan URL webhook aktif dan dapat dijangkau Midtrans. */
 export async function GET() {
   return jsonResponse({
     ok: true,
@@ -22,6 +24,11 @@ export async function GET() {
   });
 }
 
+/**
+ * Handler `POST /api/payments/webhook` yang menerima HTTP Notification otomatis dari Midtrans.
+ * Memverifikasi signature SHA-512, mengecek ulang status ke Midtrans Status API,
+ * lalu memperbarui koleksi `payments` & `lateFees` serta mengirim notifikasi ke pemilik tagihan.
+ */
 export async function POST(req: Request) {
   try {
     const payload = (await req.json().catch(() => ({}))) as MidtransNotificationPayload;
