@@ -18,7 +18,7 @@ Ringkasan cakupan aplikasi:
 
 ## Daftar Isi
 
-- [Deskripsi Project (Sprint 1 – Sprint 4)](#deskripsi-project-sprint-1--sprint-4)
+- [Deskripsi Project](#deskripsi-project-sprint-1--sprint-4)
   - [Ringkasan Perkembangan per Sprint](#ringkasan-perkembangan-per-sprint)
   - [Alur Penting Aplikasi](#alur-penting-aplikasi)
 - [Spesifikasi Kebutuhan (SRS)](#spesifikasi-kebutuhan-srs)
@@ -43,7 +43,7 @@ Ringkasan cakupan aplikasi:
 
 ---
 
-## Deskripsi Project (Sprint 1 – Sprint 4)
+## Deskripsi Project 
 
 Praktikum Apps dikembangkan bertahap dalam empat sprint dari prototipe lokal hingga sistem manajemen praktikum penuh dengan validasi server-side dan integrasi payment gateway.
 
@@ -102,13 +102,6 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
   → Webhook Midtrans diverifikasi (SHA-512 + Status API) → status tagihan jadi paid & masuk Riwayat
   (Alternatif: Aslab dapat membebaskan tagihan unpaid via /api/late-fees/waive → status waived)
 ```
-
-**Siklus Status:**
-- **Sesi:** `Belum Dibuka → Dibuka → Ditutup`
-- **Izin:** `Menunggu → Diterima / Ditolak`
-- **Tagihan Denda:** `unpaid → pending → paid` *(atau `waived` jika dibebaskan Aslab)*
-
----
 
 ## Spesifikasi Kebutuhan (SRS)
 
