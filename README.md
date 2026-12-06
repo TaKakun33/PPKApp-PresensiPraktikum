@@ -104,9 +104,6 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
 ```
 
 ## Spesifikasi Kebutuhan (SRS)
-
-Seluruh kebutuhan berprioritas **Must** sesuai spesifikasi masing-masing sprint.
-
 ### Sprint 1 (SRS-01 – SRS-10)
 
 | Kode | Modul | Kebutuhan | Penanggung Jawab |
@@ -176,9 +173,6 @@ Seluruh kebutuhan berprioritas **Must** sesuai spesifikasi masing-masing sprint.
 ---
 
 ## Pembagian Tugas per Sprint
-
-Pembagian di bawah merangkum dokumen pembagian tugas tiap sprint **sekaligus realisasi perluasan pekerjaan berdasarkan riwayat commit di repositori**.
-
 ### Sprint 1
 
 | Anggota | Peran | SRS | Cakupan (SRS & Realisasi Commit) | File Utama | Branch |
@@ -222,9 +216,6 @@ Pembagian di bawah merangkum dokumen pembagian tugas tiap sprint **sekaligus rea
 ---
 
 ## Struktur Folder
-
-> Folder hasil build/cache seperti `.expo/`, `backend/.next/`, `dist/`, dan `node_modules/` tidak ditampilkan.
-
 ### Root Project
 
 ```text
@@ -313,7 +304,7 @@ src/
 
 ### Model AI Lokal (`ai/`)
 
-Berjalan sepenuhnya secara lokal di perangkat (on-device) tanpa API key dan tanpa koneksi internet untuk membantu asisten membaca sentimen alasan izin:
+Berjalan sepenuhnya secara lokal di perangkat untuk membantu asisten membaca sentimen alasan izin:
 
 ```text
 ai/
@@ -376,7 +367,7 @@ backend/
 
 ## Penjelasan Backend
 
-Folder `backend/` adalah layanan **Next.js 15 (App Router)** yang di-deploy ke **Vercel** dan memakai **Firebase Admin SDK**. Backend ini menjadi lapisan terpercaya (*trusted server*) untuk seluruh operasi sensitif yang tidak boleh dilakukan langsung oleh aplikasi mobile:
+Folder `backend/` adalah layanan **Next.js ** yang di-deploy ke **Vercel** dan memakai **Firebase Admin SDK**. Backend ini menjadi lapisan terpercaya (*trusted server*) untuk seluruh operasi sensitif yang tidak dilakukan langsung oleh aplikasi mobile:
 
 - **Keamanan kredensial:** `MIDTRANS_SERVER_KEY` dan kredensial `FIREBASE_SERVICE_ACCOUNT_JSON` hanya hidup di environment server, tidak pernah masuk bundle aplikasi atau Git.
 - **Otorisasi server-side:** Setiap request dari aplikasi wajib membawa header `Authorization: Bearer <Firebase ID Token>`. Backend memverifikasi token, mengecek status akun (`suspended`), peran (`aslab` / `asisten` / `praktikan`), dan cakupan mata kuliah/lab dari database—bukan mempercayai payload klien.
