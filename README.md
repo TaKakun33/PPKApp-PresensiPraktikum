@@ -18,7 +18,7 @@ Ringkasan cakupan aplikasi:
 
 ## Daftar Isi
 
-- [Deskripsi Project](#deskripsi-project-sprint-1--sprint-4)
+- [Deskripsi Project](#deskripsi-project)
   - [Ringkasan Perkembangan per Sprint](#ringkasan-perkembangan-per-sprint)
   - [Alur Penting Aplikasi](#alur-penting-aplikasi)
 - [Spesifikasi Kebutuhan (SRS)](#spesifikasi-kebutuhan-srs)
@@ -43,7 +43,7 @@ Ringkasan cakupan aplikasi:
 
 ---
 
-## Deskripsi Project 
+## Deskripsi Project
 
 Praktikum Apps dikembangkan bertahap dalam empat sprint dari prototipe lokal hingga sistem manajemen praktikum penuh dengan validasi server-side dan integrasi payment gateway.
 
