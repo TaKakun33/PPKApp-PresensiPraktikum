@@ -99,7 +99,7 @@ export default function LoginScreen() {
 
           <View style={styles.brand}>
             <Text style={styles.heroTitle}>Praktikum Apps</Text>
-            <Text style={styles.heroSubtitle}>Jadwal, Presensi, &amp; Perizinan Praktikum</Text>
+            <Text style={styles.heroSubtitle}>Portal Terpadu Kegiatan Praktikum &amp; Laboratorium</Text>
           </View>
 
           <View style={styles.form} onLayout={saatLayoutForm}>
@@ -233,6 +233,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     fontFamily: 'PlusJakartaSans_500Medium',
     color: colors.textSecondary,
+    textAlign: 'center',
   },
   form: { marginTop: 30, gap: 14 },
   inputBox: {

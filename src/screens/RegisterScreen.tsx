@@ -118,7 +118,7 @@ export default function RegisterScreen() {
 
           <View style={styles.brand}>
             <Text style={styles.heroTitle}>Buat Akun Baru</Text>
-            <Text style={styles.heroSubtitle}>Jadwal, Presensi, &amp; Perizinan Praktikum</Text>
+            <Text style={styles.heroSubtitle}>Portal Terpadu Kegiatan Praktikum &amp; Laboratorium</Text>
           </View>
 
           {/* Peran */}
@@ -337,7 +337,13 @@ const styles = StyleSheet.create({
     color: colors.text,
     letterSpacing: -0.6,
   },
-  heroSubtitle: { fontSize: 13, lineHeight: 19, fontFamily: 'PlusJakartaSans_500Medium', color: colors.textSecondary },
+  heroSubtitle: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: 'PlusJakartaSans_500Medium',
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
   roleSwitcher: {
     marginTop: 24,
     flexDirection: 'row',
