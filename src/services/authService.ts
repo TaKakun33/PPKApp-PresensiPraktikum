@@ -10,7 +10,6 @@ import {
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as fbSignOut,
 } from '@react-native-firebase/auth';
@@ -113,17 +112,6 @@ const PROFILE_WRITE_TIMEOUT_MS = 15000;
 
 export async function signInUser(email: string, password: string): Promise<void> {
   await signInWithEmailAndPassword(auth, email.trim(), password);
-}
-
-/**
- * Lupa password: Firebase mengirim email berisi tautan untuk membuat password baru.
- * Pengaturan template email ada di Firebase Console > Authentication > Templates.
- */
-export async function sendPasswordReset(email: string): Promise<void> {
-  const clean = email.trim();
-  if (!clean) throw createAppError('app/invalid-input', 'Email harus diisi.');
-  if (!EMAIL_PATTERN.test(clean)) throw createAppError('auth/invalid-email', 'Format email tidak valid.');
-  await withTimeout(sendPasswordResetEmail(auth, clean), PROFILE_WRITE_TIMEOUT_MS);
 }
 
 // profil: ubah nama & password

@@ -21,7 +21,7 @@ import { colors, isDark } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useScrollKeFieldFokus } from '../hooks/useScrollKeFieldFokus';
 import AuthLoadingGate from '../navigation/AuthLoadingGate';
-import { getAuthErrorMessage, sendPasswordReset } from '../services/authService';
+import { getAuthErrorMessage } from '../services/authService';
 
 
 export default function LoginScreen() {
@@ -31,8 +31,6 @@ export default function LoginScreen() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [info, setInfo] = useState('');
-  const [resetting, setResetting] = useState(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
   const insets = useSafeAreaInsets();
   const { scrollRef, saatLayoutForm, saatLayoutField, fokusKe } = useScrollKeFieldFokus();
@@ -56,28 +54,7 @@ export default function LoginScreen() {
 
   const clearErrors = () => {
     setError('');
-    setInfo('');
     clearAuthError();
-  };
-
-  // Lupa password: kirim tautan reset ke email yang sudah diketik di kolom email.
-  const handleForgotPassword = async () => {
-    if (resetting || loading) return;
-    clearErrors();
-    if (!email.trim()) {
-      setError('Isi email kamu dulu, lalu tekan "Lupa password?".');
-      return;
-    }
-    setResetting(true);
-    try {
-      await sendPasswordReset(email);
-      // Pesan sengaja netral supaya tidak membocorkan apakah email terdaftar atau tidak.
-      setInfo('Jika email terdaftar, tautan untuk membuat password baru sudah dikirim. Cek inbox atau folder spam.');
-    } catch (e: unknown) {
-      setError(getAuthErrorMessage(e, 'Gagal mengirim email reset. Coba lagi.'));
-    } finally {
-      setResetting(false);
-    }
   };
 
   const handleLogin = async () => {
@@ -122,7 +99,7 @@ export default function LoginScreen() {
 
           <View style={styles.brand}>
             <Text style={styles.heroTitle}>Praktikum Apps</Text>
-            <Text style={styles.heroSubtitle}>Jadwal, Presensi, &amp; Perizinan Praktikum</Text>
+            <Text style={styles.heroSubtitle}>Portal Terpadu Kegiatan Praktikum &amp; Laboratorium</Text>
           </View>
 
           <View style={styles.form} onLayout={saatLayoutForm}>
@@ -188,27 +165,6 @@ export default function LoginScreen() {
                 </Pressable>
               </View>
             </View>
-
-            <View style={styles.optionsRow}>
-              <Pressable
-                onPress={handleForgotPassword}
-                disabled={resetting || loading}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Lupa password"
-              >
-                <Text style={styles.forgotText}>
-                  {resetting ? 'Mengirim...' : 'Lupa Password?'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {info ? (
-              <View style={styles.infoBox}>
-                <Ionicons name="checkmark-circle" size={15} color={colors.success} />
-                <Text style={styles.infoBoxText}>{info}</Text>
-              </View>
-            ) : null}
 
             {displayedError ? (
               <View style={styles.errorBox}>
@@ -277,6 +233,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     fontFamily: 'PlusJakartaSans_500Medium',
     color: colors.textSecondary,
+    textAlign: 'center',
   },
   form: { marginTop: 30, gap: 14 },
   inputBox: {
@@ -305,33 +262,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'center',
     paddingLeft: 10,
-  },
-  optionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    paddingHorizontal: 2,
-    marginTop: 2,
-  },
-  forgotText: {
-    fontSize: 13,
-    fontFamily: 'PlusJakartaSans_600SemiBold',
-    color: colors.primaryText,
-  },
-  infoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.successTint,
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  infoBoxText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: 'PlusJakartaSans_500Medium',
-    color: colors.textSecondary,
   },
   errorBox: {
     flexDirection: 'row',
