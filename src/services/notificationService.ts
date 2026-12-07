@@ -29,10 +29,8 @@ import { waktuWib } from './jadwalService';
 import { withTimeout } from './serviceUtils';
 
 const BACKEND_API_BASE = (process.env.EXPO_PUBLIC_PAYMENT_API_URL ?? '').trim().replace(/\/+$/, '');
-
 // KONFIGURASI FOREGROUND
 // Tampilkan notifikasi meski aplikasi sedang aktif di layar (SRS-35).
-
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
@@ -44,7 +42,6 @@ Notifications.setNotificationHandler({
 });
 
 // TIPE
-
 /** Dokumen di koleksi pushTokens/{uid}. */
 export type PushTokenDoc = {
   token: string;
@@ -253,7 +250,6 @@ export async function daftarkanPushToken(
 }
 
 // PENGIRIMAN NOTIFIKASI — SRS-35
-
 /**
  * Kirim push notification & kotak masuk ke daftar peserta kelas melalui backend Admin SDK
  * (`POST /api/notifications/send`), sehingga klien Asprak tidak perlu membaca koleksi `pushTokens`
