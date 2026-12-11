@@ -58,6 +58,16 @@
       "@react-native-firebase/app",
       "@react-native-firebase/auth",
       "expo-dev-client",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.** { *; }"
+          }
+        }
+      ],
       "expo-image",
       "expo-status-bar",
       "expo-web-browser"
