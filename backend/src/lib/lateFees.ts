@@ -477,13 +477,15 @@ export type CloseSessionLateFeeSummary = {
 export async function closeSessionAndEvaluateLateFeesServer(params: {
   callerUid: string;
   sessionId: string;
+  /** true = dipanggil server sendiri (cron penutupan otomatis): lewati pemeriksaan peran pemanggil. */
+  asSystem?: boolean;
 }): Promise<CloseSessionLateFeeSummary> {
-  const { callerUid, sessionId } = params;
+  const { callerUid, sessionId, asSystem = false } = params;
   const db = getAdminDb();
 
   const sessionRef = db.collection('sessions').doc(sessionId);
   const [callerSnap, sessionSnap, settingsSnap] = await Promise.all([
-    db.collection('users').doc(callerUid).get(),
+    asSystem ? Promise.resolve(null) : db.collection('users').doc(callerUid).get(),
     sessionRef.get(),
     db.collection('settings').doc('lateFee').get(),
   ]);
@@ -494,7 +496,8 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
 
   const sesi = (sessionSnap.data() ?? {}) as Record<string, unknown>;
   const kelasId = typeof sesi.kelasId === 'string' ? sesi.kelasId.trim() : '';
-  const callerRole = typeof callerSnap.get('role') === 'string' ? String(callerSnap.get('role')) : '';
+  const callerRoleRaw = callerSnap ? callerSnap.get('role') : undefined;
+  const callerRole = typeof callerRoleRaw === 'string' ? callerRoleRaw : '';
 
   if (!kelasId) {
     throw new HttpError(400, 'session/missing-class', 'Sesi tidak terhubung dengan kelas yang valid.');
@@ -503,13 +506,15 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
   const kelasSnap = await db.collection('classes').doc(kelasId).get();
   const kelasData = kelasSnap.data() as Record<string, unknown> | undefined;
 
-  if (callerRole === 'asisten') {
+  if (asSystem) {
+    // Penutupan otomatis oleh server: tidak ada pemanggil manusia yang perlu diotorisasi.
+  } else if (callerRole === 'asisten') {
     const pengampu = asistenIdsFromClassData(kelasData);
     if (!pengampu.includes(callerUid)) {
       throw new HttpError(403, 'session/forbidden', 'Hanya asisten pengampu kelas ini yang dapat menutup sesi.');
     }
   } else if (callerRole === 'aslab') {
-    const scope = await resolveCakupanMatkulAslab(db, callerUid, callerSnap.data());
+    const scope = await resolveCakupanMatkulAslab(db, callerUid, callerSnap?.data());
     const praktikumId = resolvePraktikumIdKelas(kelasId, kelasData);
     if (!praktikumId || !aslabBerwenangAtasMatkul(scope, praktikumId)) {
       throw new HttpError(403, 'session/forbidden', 'Aslab tidak memiliki wewenang atas mata kuliah sesi ini.');
@@ -536,6 +541,22 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
         closedNow = true;
       }
     });
+  }
+
+  // Lepas kunci "satu sesi dibuka per asisten" (openLocks) milik sesi ini. Dijalankan juga untuk sesi yang
+  // sudah ditutup sebelumnya (membersihkan kunci yatim). Gagal di sini tidak boleh membatalkan penutupan:
+  // pengampu masih bisa membersihkan kunci yatim dari aplikasi (rules openLocks).
+  if (currentStatus === 'dibuka' || currentStatus === 'ditutup') {
+    try {
+      const kunciSnap = await db.collection('openLocks').where('sessionId', '==', sessionId).get();
+      if (!kunciSnap.empty) {
+        const batch = db.batch();
+        kunciSnap.docs.forEach((kunci) => batch.delete(kunci.ref));
+        await batch.commit();
+      }
+    } catch (err) {
+      console.error('[closeSession] Gagal menghapus openLocks sesi', sessionId, err);
+    }
   }
 
   // Ambil konfigurasi tepercaya (labs.graceMenit -> session -> settings -> default)

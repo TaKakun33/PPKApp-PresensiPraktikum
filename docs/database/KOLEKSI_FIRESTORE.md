@@ -30,6 +30,7 @@ Dokumen ini mencakup Sprint 1–4. Pembagian peran: **praktikan**, **asisten (As
 | 6 | `sessions` | Jadwal sesi praktikum per kelas |
 | 7 | `labBookings` | Pemakaian lab per tanggal dan jam, agar lab tidak bentrok |
 | 8 | `sessionCodes` | Kode presensi rahasia setiap sesi yang dibuka |
+| 8a | `openLocks` | Kunci "satu sesi dibuka per asisten" (dibuat saat sesi dibuka, dihapus saat ditutup) |
 | 9 | `attendances` | Catatan kehadiran praktikan per sesi |
 | 10 | `leaveRequests` | Pengajuan izin praktikan per sesi |
 | 11 | `lateFees` | Tagihan denda keterlambatan (satu kejadian terlambat = satu tagihan) |
@@ -153,6 +154,9 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   dokumen yang sama, sehingga saat satu asisten membuka sesi, layar partnernya ikut berubah.
   Jadwal hanya bisa diubah selama sesi belum dibuka, dan sesi hanya bisa dibuka pada jam yang
   dibooking (dicek dengan waktu server).
+- **Penutupan otomatis:** sesi `dibuka` yang jam selesainya sudah lewat ditutup server oleh
+  `GET|POST /api/cron/close-sessions` (dijadwalkan via `backend/vercel.json`, memakai `CRON_SECRET`;
+  `closedBy` = `system:cron`).
 - **Penutupan sesi hanya lewat backend.** Perubahan `dibuka` → `ditutup` **ditolak rules** jika dari klien;
   harus lewat `POST /api/sessions/close` (Admin SDK). Server menutup sesi sekaligus merekonsiliasi denda
   seluruh presensi terlambat (`closedBy` = UID penutup), sehingga praktikan yang sempat offline saat
@@ -179,6 +183,18 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   ditutup. Sesi baru selalu menulis skema di atas.
 - **Ditulis oleh:** asisten pengampu saat membuka sesi. Kode tidak bisa diubah atau dihapus.
 
+### 8a. `openLocks`: kunci satu sesi dibuka per asisten
+- **Fungsi:** menjamin di server bahwa satu asisten hanya punya satu sesi `dibuka` pada satu waktu. Rules
+  tidak bisa menjalankan query ("adakah sesi lain yang dibuka?"), jadi aturan itu dibuat lewat dokumen kunci.
+- **ID dokumen:** UID asisten. Setiap pembukaan sesi membuat satu kunci untuk SETIAP asisten pengampu kelas
+  sesi itu (pembuka dan partner), sehingga partner juga tidak bisa membuka sesi lain selama sesi itu berjalan.
+- **Field:** `sessionId`, `kelasId`, `dibukaOleh`, `createdAt`.
+- **Aturan:** sesi `belum_dibuka` -> `dibuka` hanya lolos jika kunci semua pengampu belum ada dan dibuat dalam batch
+  yang sama. Dibuat bersama pembukaan sesi; dihapus backend (Admin SDK) saat sesi ditutup. Pengampu boleh
+  menghapus kunci yatim (sesinya sudah tidak `dibuka`). Tidak bisa diubah, dan tidak bisa di-list dari klien.
+- **Data lama:** sesi yang sudah `dibuka` sebelum fitur ini tidak punya kunci; pembatasan untuk sesi itu tetap
+  hanya dicek aplikasi sampai sesinya ditutup.
+
 ### 9. `attendances`: presensi
 - **Fungsi:** bukti kehadiran praktikan pada suatu sesi. Data ini menjadi sumber rekap
   kehadiran dan riwayat praktikan.
@@ -190,6 +206,7 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 - **Validasi lokasi di server (rules):** jarak dihitung ulang dari `lokasi` ke koordinat lab sesi dan harus
   di dalam `radiusMeter`; `akurasiMeter` harus 0–100 m (titik GPS yang sangat tidak akurat ditolak);
   `jarakMeter` kiriman aplikasi hanya data tampilan dan wajib masuk akal (0 sampai radius + 10 m).
+- **Izin diterima:** presensi mandiri maupun manual ditolak rules bila izin sesi itu berstatus `diterima`.
 - **Ditulis oleh:** praktikan dengan kode yang benar, atau asisten pengampu, dan hanya
   selama sesi berstatus `dibuka`. Dokumen tidak bisa diubah. **Status kehadiran tidak pernah diubah oleh
   denda maupun pembayaran.**
@@ -205,14 +222,16 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   asisten pengampu kelas (menerima atau menolak).
 
 ### 11. `lateFees`: tagihan denda keterlambatan
-- **Fungsi:** satu dokumen = satu kejadian terlambat. Dibuat bila presensi dilakukan setelah
-  `waktuMulai` sesi + grace period. Presensi tepat waktu (sampai akhir grace period) tidak menghasilkan tagihan.
+- **Fungsi:** satu dokumen = satu kejadian denda. Ada dua jenis (`eventType`): `late_attendance` (presensi setelah
+  titik mulai + grace period) dan `absent_alpha` (peserta tanpa presensi dan tanpa izin diterima, dibuat saat sesi
+  ditutup atau saat izin ditolak setelah sesi tutup). Titik mulai = yang lebih akhir antara jadwal `waktuMulai` dan
+  `openedAt` (waktu sesi dibuka). Presensi tepat waktu (sampai akhir grace period) tidak menghasilkan tagihan.
 - **ID dokumen:** `{sessionId}_{userId}` (sama dengan ID presensi). Karena ID-nya tetap, **satu kejadian
   keterlambatan hanya bisa punya satu tagihan**; dibuat dalam transaksi yang mengecek keberadaannya.
-- **Field:** `invoiceNumber`, `eventType` (`late_attendance`), `sessionId`, `kelasId`, `labKode`, `praktikum`,
+- **Field:** `invoiceNumber`, `eventType` (`late_attendance` | `absent_alpha`), `sessionId`, `kelasId`, `labKode`, `praktikum`,
   `ruangan`, `tanggalSesi`, `waktuMulaiSesi`, `userId`, `nama`, `nim` (identitas praktikan + sesi + presensi
   terkait), `sessionStartMs`, `gracePeriodMinutes`, `attendedAt`, `attendedAtMs`, `lateMinutes`,
-  `minutesPastGrace`, `amount` (nominal tetap), `currency` (`IDR`), `status`, `attendanceStatus` (selalu `hadir`),
+  `minutesPastGrace`, `amount` (nominal tetap), `currency` (`IDR`), `status`, `attendanceStatus` (`hadir` untuk terlambat, `alpha` untuk tidak hadir),
   `paymentOrderId`, `paidAt`, `notifiedCreatedAt`, `paymentLockAt` (kunci sementara saat membuat transaksi),
   `createdAt`, `updatedAt`; bila dibebaskan: `waivedBy`, `waivedAt`, `waivedReason`.
 - **Status:** `unpaid` (belum dibayar) → `pending` (transaksi Midtrans berjalan) → `paid` (lunas), atau kembali
@@ -222,9 +241,9 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   dengan konfirmasi; praktikan menerima notifikasi).
 - **Konfigurasi denda:** grace period diambil berurutan dari `labs.graceMenit` → `sessions.gracePeriodMinutes`
   → `settings/lateFee.gracePeriodMinutes` → default 15 menit. Nominal dari `settings/lateFee.amount`
-  (default Rp5.000). Semua dibaca server; klien tidak bisa menentukan nominal.
+  (default Rp5.000 untuk terlambat) dan `settings/lateFee.alphaAmount` (default Rp15.000 untuk alpha). Semua dibaca server; klien tidak bisa menentukan nominal.
 - **Izin:** praktikan yang izinnya `diterima` tidak membuat presensi, tercatat tidak hadir dengan izin, dan
-  **tidak ditagih**. Keputusan izin tidak pernah mengubah catatan kehadiran menjadi hadir.
+  **tidak ditagih** (baik terlambat maupun alpha). Izin `menunggu` menunda denda alpha; bila kemudian `ditolak`, denda alpha dibuat. Keputusan izin tidak pernah mengubah catatan kehadiran menjadi hadir.
 - **Ditulis oleh:** **hanya backend** (`/api/late-fees/evaluate`, `/api/sessions/close`, `/api/late-fees/waive`,
   `/api/payments/*`). Rules menolak semua create/update/delete dari klien.
 - **Dibaca oleh:** praktikan pemilik tagihan, asisten pengampu sesi, dan Aslab (Dashboard dan riwayat keuangan).
@@ -237,6 +256,9 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
   `praktikum`, `ruangan`, `tanggalSesi`, `waktuMulaiSesi`, `lateMinutes`, `amount`, `currency`,
   `status` (`pending`/`success`/`failed`), `midtransStatus` (status mentah Midtrans), `paymentType`,
   `snapToken`, `redirectUrl`, `transactionTime`, `expiresAt`, `paidAt`, `pendingNotified`, `createdAt`, `updatedAt`.
+- **Masa berlaku:** transaksi Snap kedaluwarsa dalam 10 menit (`expiresAt`). Bila kedaluwarsa/gagal, tagihan kembali
+  `unpaid` dan praktikan dapat membuat transaksi baru. Pembayaran hanya diterima di hari yang sama dengan jadwal
+  praktikum (maks. 23:59 WIB).
 - **Alur:** aplikasi → `POST /api/payments/create` (backend memakai Server Key, yang tidak pernah ada di aplikasi)
   → halaman Snap Midtrans → webhook `POST /api/payments/webhook` (signature SHA-512 diverifikasi, lalu status
   dikonfirmasi ulang ke Midtrans Status API dan nominal dicocokkan) → `payments` dan `lateFees` diperbarui dalam
@@ -253,8 +275,9 @@ Jam sesi tidak disimpan sebagai koleksi karena nilainya tetap: lima slot masing-
 
 ### 14. `settings`: pengaturan global
 - **Fungsi:** konfigurasi kebijakan denda yang berlaku bila lab tidak punya `graceMenit` sendiri.
-- **Dokumen:** `settings/lateFee` dengan field `gracePeriodMinutes` (menit toleransi) dan `amount` (nominal denda
-  tetap, rupiah). Bila tidak ada, backend memakai default 15 menit dan Rp5.000.
+- **Dokumen:** `settings/lateFee` dengan field `gracePeriodMinutes` (menit toleransi), `amount` (denda terlambat,
+  rupiah) dan `alphaAmount` (denda alpha, rupiah). Nilai nominal minimal 1000. Bila tidak ada, backend memakai
+  default 15 menit, Rp5.000, dan Rp15.000.
 - **Ditulis oleh:** admin lewat Firebase Console. Klien tidak dapat membaca maupun menulis
   (ditolak aturan default); hanya backend yang membacanya (di-cache beberapa menit untuk menghemat read).
 

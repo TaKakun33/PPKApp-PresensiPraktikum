@@ -236,7 +236,7 @@ export default function SessionDetailScreen() {
     }
   }, [uid, role, id, pengampu]);
 
-  // Sinkronkan sesi dibuka yang sudah melewati batas lupa ditutup (> 1 jam lewat jam selesai).
+  // Sinkronkan sesi dibuka yang sudah melewati batas lupa ditutup (sudah lewat jam selesai).
   const sessionLupaDitutup = !!session && sesiLupaDitutup(session);
   useEffect(() => {
     if (!pengampu || !session || !sessionLupaDitutup) return;

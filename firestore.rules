@@ -88,6 +88,26 @@ service cloud.firestore {
       return isPengampuKelas(sessionOf(sessionId).kelasId);
     }
 
+    // Kunci "satu sesi dibuka per asisten" (openLocks/{uid}). Pengampu kelas maksimal 2 orang.
+    function kunciPath(uid) {
+      return /databases/$(database)/documents/openLocks/$(uid);
+    }
+
+    function kunciBebas(uid) {
+      return !exists(kunciPath(uid));
+    }
+
+    function kunciMenunjukSesi(uid, sessionId) {
+      return existsAfter(kunciPath(uid)) && getAfter(kunciPath(uid)).data.sessionId == sessionId;
+    }
+
+    function kunciSesiTerpasang(kelasId, sessionId) {
+      let ids = asistenIdsOf(classOf(kelasId));
+      return ids.size() >= 1 && ids.size() <= 2
+        && kunciBebas(ids[0]) && kunciMenunjukSesi(ids[0], sessionId)
+        && (ids.size() < 2 || (kunciBebas(ids[1]) && kunciMenunjukSesi(ids[1], sessionId)));
+    }
+
     // Jadwal: slot tetap 2 jam (WIB)
     // Sama dengan SLOT_WAKTU di src/lib/constants.ts: 08:00–10:00, 10:10–12:10, 13:00–15:00,
     // 15:40–17:40, 18:15–20:15.
@@ -442,7 +462,7 @@ service cloud.firestore {
     // Tulis: pengampu (peserta, hapus); asisten lain hanya bisa bergabung jika pengampu baru 1.
     match /classes/{classId} {
       // SRS-42: Aslab boleh MEMBACA kelas (hanya get/list) untuk Dashboard Aslab (jumlah praktikan,
-      // status praktikum per lab). Hak tulis kelas tetap hanya milik Asisten pengampu.
+      // status praktikum per lab). Hak tulis kelas hanya melalui backend Admin SDK (lihat P1-03 di bawah); klien tidak dapat menulis.
       allow get: if signedIn() && (
         (isPraktikan() && classId in myProfile().get('kelasIds', []))
         || isAsisten()
@@ -534,6 +554,14 @@ service cloud.firestore {
           !(resource.data.status == 'belum_dibuka' && request.resource.data.status == 'dibuka')
           || dalamJamBooking(resource.data)
         )
+        // Satu asisten hanya boleh punya SATU sesi dibuka (lintas kelas, termasuk sesi yang dibuka partnernya).
+        // Rules tidak bisa query, jadi ditegakkan lewat kunci openLocks/{uid asisten pengampu}: sebelum
+        // dibuka kunci semua pengampu kelas ini TIDAK boleh ada, dan batch yang sama wajib membuatnya
+        // (menunjuk sesi ini). Kunci dihapus backend saat sesi ditutup.
+        && (
+          !(resource.data.status == 'belum_dibuka' && request.resource.data.status == 'dibuka')
+          || kunciSesiTerpasang(resource.data.kelasId, sessionId)
+        )
         // Cap waktu buka/tutup harus waktu server dan hanya muncul pada transisi yang sesuai.
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['openedAt'])
@@ -554,6 +582,34 @@ service cloud.firestore {
           !('labKode' in resource.data) || !('slot' in resource.data)
           || !existsAfter(/databases/$(database)/documents/labBookings/$(bookingIdOf(resource.data)))
         );
+    }
+
+    // openLocks
+    // Kunci "satu sesi dibuka per asisten": openLocks/{uid asisten} = { sessionId, kelasId, dibukaOleh, createdAt }.
+    // Dibuat dalam batch yang sama dengan pembukaan sesi, satu kunci untuk setiap asisten pengampu kelas
+    // sesi itu (pembuka + partner). Selama kunci ada, asisten tersebut tidak bisa membuka sesi lain
+    // (lihat rules sessions). Dihapus backend (Admin SDK) saat sesi ditutup; pengampu juga boleh menghapus
+    // kunci yatim (sesinya tidak lagi `dibuka`).
+    match /openLocks/{uid} {
+      allow get: if isAsisten();
+      allow list: if false;
+
+      allow create: if isAsisten()
+        && request.resource.data.keys().hasOnly(['sessionId', 'kelasId', 'dibukaOleh', 'createdAt'])
+        && request.resource.data.keys().hasAll(['sessionId', 'kelasId', 'dibukaOleh', 'createdAt'])
+        && request.resource.data.sessionId is string
+        && request.resource.data.kelasId is string
+        && request.resource.data.dibukaOleh == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && isPengampuKelas(request.resource.data.kelasId)
+        && uid in asistenIdsOf(classOf(request.resource.data.kelasId))
+        && sessionOf(request.resource.data.sessionId).kelasId == request.resource.data.kelasId
+        && getAfter(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'dibuka';
+
+      allow update: if false;
+
+      allow delete: if isPengampuKelas(resource.data.kelasId)
+        && sessionOf(resource.data.sessionId).status != 'dibuka';
     }
 
     // sessionCodes
@@ -645,6 +701,10 @@ service cloud.firestore {
         && request.resource.data.nim == profileOf(request.resource.data.userId).get('nim', '')
         && request.resource.data.manual == true
         && request.resource.data.dicatatOleh == request.auth.uid
+        // Izin sesi ini (ID izin = ID presensi) yang sudah DITERIMA = tidak boleh dicatat hadir,
+        // sama seperti presensi sendiri. Asisten harus mengembalikan izinnya ke `menunggu` dulu.
+        && !(exists(/databases/$(database)/documents/leaveRequests/$(attId))
+             && get(/databases/$(database)/documents/leaveRequests/$(attId)).data.status == 'diterima')
         && request.resource.data.waktuHadir == request.time;
 
       allow update: if false;

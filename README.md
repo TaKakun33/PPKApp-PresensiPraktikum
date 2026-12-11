@@ -66,6 +66,7 @@ Asprak login → menjadwalkan & membuka sesi (kode 5 karakter / QR dibuat)
   → Firestore Rules memverifikasi status sesi, kode, radius, & anti-ganda
   → Rekap hadir ter-update real-time (Asprak juga dapat mencatat presensi manual)
   → Asprak menutup sesi melalui backend (/api/sessions/close)
+  → Jika lupa ditutup, cron terjadwal (/api/cron/close-sessions) menutup sesi yang jam selesainya sudah lewat
 ```
 
 **2. Alur Pengajuan Izin & Klasifikasi AI (Sprint 2 – Sprint 3):**
@@ -101,6 +102,11 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
   → Praktikan menyelesaikan pembayaran di halaman Snap
   → Webhook Midtrans diverifikasi (SHA-512 + Status API) → status tagihan jadi paid & masuk Riwayat
   (Alternatif: Aslab dapat membebaskan tagihan unpaid via /api/late-fees/waive → status waived)
+
+Catatan aturan denda:
+- Keterlambatan dihitung dari waktu sesi dibuka (`openedAt`) atau jadwal mulai (mana yang lebih akhir) + grace period.
+- Peserta yang tidak hadir dan tidak punya izin diterima kena **denda alpha** saat sesi ditutup (default Rp15.000; terlambat default Rp5.000). Izin berstatus *menunggu* ditunda; jika kemudian ditolak, denda alpha dibuat saat penolakan.
+- Transaksi Midtrans Snap berlaku **10 menit**; jika kedaluwarsa/gagal, praktikan dapat membayar ulang (tagihan kembali `unpaid`). Pembayaran hanya bisa dilakukan di hari yang sama dengan jadwal praktikum (maks. 23:59 WIB).
 ```
 
 ## Spesifikasi Kebutuhan (SRS)
@@ -108,8 +114,8 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
 
 | Kode | Modul | Kebutuhan | Penanggung Jawab |
 |---|---|---|---|
-| SRS-01 | Peran & identitas | Pengguna memilih peran (Asisten / Praktikan) dan identitas lewat form. Tombol lanjut aktif hanya jika pilihan lengkap; jika belum, tampil pesan validasi. | Aqiatillah Rezi Zhafran |
-| SRS-02 | Peran & identitas | Navigasi menyesuaikan peran, dan pengguna dapat berganti peran atau identitas dari dalam aplikasi. | Aqiatillah Rezi Zhafran |
+| SRS-01 | Peran & identitas *(prototipe Sprint 1; digantikan SRS-11, SRS-12, SRS-37)* | Pengguna memilih peran (Asisten / Praktikan) dan identitas lewat form. Tombol lanjut aktif hanya jika pilihan lengkap; jika belum, tampil pesan validasi. | Aqiatillah Rezi Zhafran |
+| SRS-02 | Peran & identitas *(navigasi per peran kini lewat `RoleGuard`/`RoleTabs`, SRS-12 & SRS-37)* | Navigasi menyesuaikan peran, dan pengguna dapat berganti peran atau identitas dari dalam aplikasi. | Aqiatillah Rezi Zhafran |
 | SRS-03 | Jadwal & detail | Daftar sesi menampilkan nama praktikum, kelas, waktu, dan status (badge berwarna). Sesi disaring sesuai kelas praktikan atau pengampu asisten. Jika kosong, tampil empty state. | Hadrian Shandhy Yudha |
 | SRS-04 | Jadwal & detail | Menekan sesi membuka layar detail berisi praktikum, kelas, tanggal, waktu, ruangan, asisten, dan status. | Hadrian Shandhy Yudha |
 | SRS-05 | Presensi | Praktikan dapat presensi hanya saat sesi Dibuka. Sistem mencatat waktu hadir dan menampilkan Bottom Sheet berisi nama sesi dan waktu hadir sebagai umpan balik. | Damar Ilham Adhitama |
@@ -127,7 +133,7 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
 | SRS-12 | Autentikasi | Belum login diarahkan ke Login; navigasi (Stack/Tab) menyesuaikan peran; sesi login bertahan setelah aplikasi ditutup. | Akmal Kafli Anan |
 | SRS-13 | Pengajuan izin | Praktikan memilih sesi dan mengisi alasan. Pengajuan disimpan di Firestore berstatus Menunggu dan dapat dipantau. | Akmal Kafli Anan |
 | SRS-14 | Integrasi AI | Alasan dikirim ke model AI; kategori sentimen ditampilkan dan disimpan bersama pengajuan. Jika AI gagal, izin tetap tersimpan tanpa kategori. | Akmal Kafli Anan |
-| SRS-15 | Data praktikum | Asisten dapat tambah, lihat, ubah, hapus kelas dan peserta kelas. | Hadrian Shandhy Yudha |
+| SRS-15 *(direvisi di Sprint 4)* | Data praktikum | Pada Sprint 2 Asisten mengelola kelas dan peserta. Sejak Sprint 4 (P1-03) kelas, peserta, dan distribusi Asprak dikelola **Aslab lewat backend** (`/api/distribusi/*`); Asisten pengampu hanya **melihat** kelas dan daftar pesertanya (read-only). | Hadrian Shandhy Yudha |
 | SRS-16 | Data praktikum | Asisten dapat tambah, ubah, hapus sesi dan jadwal (praktikum, kelas, tanggal, waktu, ruangan). | Hadrian Shandhy Yudha |
 | SRS-17 | Jadwal | Daftar sesi real-time dengan badge status, disaring sesuai kelas praktikan atau pengampu asisten. Ada state loading, kosong, dan error. | Hadrian Shandhy Yudha |
 | SRS-18 | Detail sesi | Layar detail sesi ter-update real-time tanpa restart. | Hadrian Shandhy Yudha |
@@ -166,9 +172,11 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
 | SRS-41 | Distribusi Asprak & pemindahan anggota | Alur terpisah single/bulk distribusi Asprak ke kelas (cek bentrok jadwal) serta pemindahan anggota antar kelas tanpa mengubah jadwal atau riwayat sesi. | Hadrian Shandhy Yudha |
 | SRS-42 | Dashboard Aslab | Menampilkan ringkasan jumlah lab/praktikan, status praktikum per lab, lokasi/waktu, sesi berjalan/berikutnya, aktivitas, dan ringkasan denda dengan filter hari/minggu/bulan. | Damar Ilham Adhitama |
 | SRS-43 | Pengelolaan sesi Asprak | Asprak melihat kelas, jadwal, dan sesi tanggung jawabnya serta membuka, memantau presensi, dan menutup sesi secara real-time tersinkron dengan praktikan. | Damar Ilham Adhitama |
-| SRS-44 | Grace period & denda | Evaluasi keterlambatan berdasarkan waktu presensi terhadap jadwal mulai sesi dan grace period lab; satu tagihan idempoten per kejadian; izin diterima bebas denda; pembayaran tidak mengubah status hadir. | Damar Ilham Adhitama |
-| SRS-45 | Midtrans Sandbox | Pembuatan transaksi pembayaran denda melalui backend (nominal dibaca dari DB), verifikasi signature SHA-512 & Status API pada callback/webhook, serta pencegahan transaksi ganda. | Aqiatillah Rezi Zhafran |
+| SRS-44 | Grace period & denda | Evaluasi keterlambatan berdasarkan waktu presensi terhadap jadwal mulai sesi dan grace period lab; satu tagihan idempoten per kejadian; izin diterima bebas denda; pembayaran tidak mengubah status hadir. Keterlambatan dihitung dari waktu sesi dibuka (`openedAt`) atau jadwal mulai (mana yang lebih akhir). Peserta tanpa presensi dan tanpa izin diterima dikenai **denda alpha** (default Rp15.000, `eventType: absent_alpha`) saat sesi ditutup; denda terlambat default Rp5.000. Nominal dan grace dapat diatur di `settings/lateFee`. | Damar Ilham Adhitama |
+| SRS-45 | Midtrans Sandbox | Pembuatan transaksi pembayaran denda melalui backend (nominal dibaca dari DB), verifikasi signature SHA-512 & Status API pada callback/webhook, serta pencegahan transaksi ganda. Transaksi Snap kedaluwarsa dalam 10 menit dan dapat dibuat ulang; pembayaran hanya di hari yang sama dengan jadwal praktikum (maks. 23:59 WIB). | Aqiatillah Rezi Zhafran |
 | SRS-46 | Riwayat & notifikasi pembayaran | Notifikasi tagihan baru dan status pembayaran (berhasil/gagal/pending) hanya ke pemilik tagihan, serta riwayat pembayaran persisten lengkap dengan nominal, waktu, dan status. | Aqiatillah Rezi Zhafran |
+
+**Catatan revisi SRS:** SRS-01/02 adalah prototipe Sprint 1 dan sudah digantikan autentikasi Firebase (SRS-11/12) serta role `aslab` (SRS-37). SRS-15 direvisi karena hak tulis kelas dipindah ke Aslab/backend. SRS-44 dan SRS-45 diperluas dengan denda alpha dan aturan kedaluwarsa pembayaran sesuai implementasi terkini.
 
 ---
 
@@ -200,7 +208,7 @@ Praktikan presensi melewati grace period → backend mengevaluasi & membuat 1 ta
 | **Hadrian Shandhy Yudha** | **Project Manager** | - | Koordinasi kontrak data & kepemilikan file Sprint 3, review & merge PR #19–#35; **tambahan commit:** sistem multi-tema warna (palet 60-30-10 kontras AA, light & dark mode via `PemilihTema`, `TemaButton`, `scripts/gen_themes.py`), perbaikan mekanisme QR (render tanpa canvas, scanner full-screen, auto-submit saat scan, validasi server), dan perbaikan daftar peserta kelas. | `src/constants/themes.ts`, `PemilihTema.tsx`, `TemaButton.tsx`, `scripts/gen_themes.py`, `QrPresensi.tsx`, `QrScannerKamera.tsx`, `QrScannerPresensi.tsx` | `main`, `ui/design`, `fix/hasil-tes-evaluasi` |
 | Damar Ilham Adhitama | Programmer | SRS-26, 27, 28 | Halaman presensi khusus (`CheckInScreen`), pengambilan & validasi jarak lokasi GPS ke lab (`lokasiService.ts`, `geo.ts`), fitur presensi QR Code, penanganan kondisi perangkat (izin/GPS/offline), serta perbaikan mekanisme QR & menu presensi. | `CheckInScreen.tsx`, `lokasiService.ts`, `attendanceService.ts`, `utils/geo.ts`, `QrPresensi.tsx`, `QrScannerPresensi.tsx` | `feat/presensi-lokasi` |
 | Naufal Rayan Attallah | Programmer | SRS-29, 30 | Pengelolaan koordinat & radius lokasi lab (input manual & GPS, validasi radius 10–200 m), sinkronisasi akurasi GPS, dan pembersihan lab nonaktif. *(Layar lamanya kemudian digantikan oleh Master Lab Aslab di Sprint 4.)* | `labService.ts` *(dan `LabLocationScreen.tsx` sebelum digantikan Master Lab)* | `feat/lokasi-lab-refresh` |
-| Akmal Kafli Anan | Programmer | SRS-31, 32, 33 | Tab Peta interaktif praktikan & asisten (`MapsScreen`), `app.config.ts` (Google Maps API key via env), penanda lab & posisi pengguna real-time, panel info aktivitas & jarak lab; **tambahan commit:** pengubahan tab Jadwal menjadi `AsistenHomeScreen` & jadwal berkelompok di `HomeScreen`, pengelompokan status sesi (`kelompokSesi.ts`), tutup otomatis sesi lupa-ditutup >1 jam, anti-bentrok presensi manual vs izin, dan perbaikan banner lokasi/offline. | `MapsScreen.tsx`, `AsistenHomeScreen.tsx`, `src/components/peta/`, `usePosisiPengguna.ts`, `labActivityService.ts`, `utils/aktivitasLab.ts`, `utils/kelompokSesi.ts`, `app.config.ts` | `feat/peta-lab`, `fix/review-sprint3` |
+| Akmal Kafli Anan | Programmer | SRS-31, 32, 33 | Tab Peta interaktif praktikan & asisten (`MapsScreen`), `app.config.ts` (Google Maps API key via env), penanda lab & posisi pengguna real-time, panel info aktivitas & jarak lab; **tambahan commit:** pengubahan tab Jadwal menjadi `AsistenHomeScreen` & jadwal berkelompok di `HomeScreen`, pengelompokan status sesi (`kelompokSesi.ts`), tutup otomatis sesi lupa-ditutup (di aplikasi dan di server via cron, tepat saat jam selesai), anti-bentrok presensi manual vs izin, dan perbaikan banner lokasi/offline. | `MapsScreen.tsx`, `AsistenHomeScreen.tsx`, `src/components/peta/`, `usePosisiPengguna.ts`, `labActivityService.ts`, `utils/aktivitasLab.ts`, `utils/kelompokSesi.ts`, `app.config.ts` | `feat/peta-lab`, `fix/review-sprint3` |
 | Aqiatillah Rezi Zhafran | Programmer | SRS-34, 35, 36 | Registrasi izin & token push (`pushTokens`, `notificationService.ts`, `useNotifikasi.ts`), notifikasi peristiwa (buka sesi, jadwal baru/diubah, pengingat jadwal, izin diterima/ditolak), tap notifikasi ke layar tujuan; **tambahan commit:** kotak masuk notifikasi (`NotificationContext`, `NotificationsScreen`, `NotificationButton`) dengan hapus otomatis 3 hari, serta perapian UI Home, Kelola Sesi, Rekap, Izin, dan Riwayat. | `notificationService.ts`, `NotificationContext.tsx`, `NotificationsScreen.tsx`, `NotificationButton.tsx`, `useNotifikasi.ts` | `feat/push-notif`, `fix/review-sprint3` |
 
 ### Sprint 4
@@ -333,6 +341,8 @@ backend/
 │   │       │   └── anggota/route.ts                # Lihat & keluarkan anggota kelas
 │   │       ├── sessions/
 │   │       │   └── close/route.ts                  # Tutup sesi + rekonsiliasi denda server
+│   │       ├── cron/
+│   │       │   └── close-sessions/route.ts         # Tutup otomatis sesi yang jam selesainya lewat (dipanggil cron)
 │   │       ├── late-fees/
 │   │       │   ├── evaluate/route.ts               # Evaluasi keterlambatan & buat tagihan denda
 │   │       │   ├── notify/route.ts                 # Kirim notifikasi tagihan denda (idempoten)
@@ -357,7 +367,8 @@ backend/
 │       ├── kelolaUser.ts       # Logika daftar, penangguhan, dan penghapusan akun oleh Aslab
 │       ├── p1Validation.ts     # Validasi murni kode kelas, cakupan Aslab, & bentrok jadwal
 │       └── ttlCache.ts         # Cache TTL in-memory untuk menghemat kuota read Firestore
-├── .env.example                # Contoh environment variable server (Midtrans & Firebase Admin)
+├── .env.example                # Contoh environment variable server (Midtrans, Firebase Admin, CRON_SECRET)
+├── vercel.json                 # Jadwal Vercel Cron untuk /api/cron/close-sessions
 ├── next.config.mjs             # Konfigurasi Next.js
 ├── package.json                # Dependency backend (next 15, firebase-admin 13)
 └── README.md                   # Panduan lokal & deploy Vercel
@@ -369,7 +380,7 @@ backend/
 
 Folder `backend/` adalah layanan **Next.js ** yang di-deploy ke **Vercel** dan memakai **Firebase Admin SDK**. Backend ini menjadi lapisan terpercaya (*trusted server*) untuk seluruh operasi sensitif yang tidak dilakukan langsung oleh aplikasi mobile:
 
-- **Keamanan kredensial:** `MIDTRANS_SERVER_KEY` dan kredensial `FIREBASE_SERVICE_ACCOUNT_JSON` hanya hidup di environment server, tidak pernah masuk bundle aplikasi atau Git.
+- **Keamanan kredensial:** `MIDTRANS_SERVER_KEY`, `CRON_SECRET`, dan kredensial `FIREBASE_SERVICE_ACCOUNT_JSON` hanya hidup di environment server, tidak pernah masuk bundle aplikasi atau Git.
 - **Otorisasi server-side:** Setiap request dari aplikasi wajib membawa header `Authorization: Bearer <Firebase ID Token>`. Backend memverifikasi token, mengecek status akun (`suspended`), peran (`aslab` / `asisten` / `praktikan`), dan cakupan mata kuliah/lab dari database—bukan mempercayai payload klien.
 - **Integritas data & idempotency:** Nominal pembayaran selalu dibaca dari `lateFees/{invoiceId}` di Firestore, webhook diverifikasi dengan SHA-512 (`timingSafeEqual`) + konfirmasi ulang ke Midtrans Status API, dan pembuatan denda/pembayaran menggunakan kunci transaksional agar tidak terjadi duplikasi.
 
@@ -385,6 +396,7 @@ Folder `backend/` adalah layanan **Next.js ** yang di-deploy ke **Vercel** dan m
 | | `POST /api/distribusi/pindah` | Aslab | Memindahkan anggota antar kelas secara atomik dengan cek bentrok & sinkronisasi `enrollments` tanpa mengubah riwayat sesi. |
 | | `GET`, `DELETE /api/distribusi/anggota` | Aslab | Mengambil daftar anggota kelas dan mengeluarkan anggota dari kelas. |
 | **Sesi & Denda** | `POST /api/sessions/close` | Asprak / Aslab | Menutup sesi secara resmi di server sekaligus melakukan rekonsiliasi/backfill seluruh tagihan denda keterlambatan sesi tersebut. |
+| | `GET`, `POST /api/cron/close-sessions` | Penjadwal (Vercel Cron) | Menutup otomatis sesi `dibuka` yang jam selesainya sudah lewat (maks. 15 sesi per panggilan) dan merekonsiliasi denda. Wajib header `Authorization: Bearer <CRON_SECRET>`; tanpa `CRON_SECRET` di server, semua panggilan ditolak (503). |
 | | `POST /api/late-fees/evaluate` | Praktikan / Asprak | Mengevaluasi keterlambatan presensi terhadap `graceMenit` lab dan membuat tagihan denda idempoten di `lateFees/`. |
 | | `POST /api/late-fees/notify` | Asprak / Aslab | Mengirim notifikasi tagihan denda baru ke pemilik tagihan secara idempoten. |
 | | `POST /api/late-fees/waive` | Aslab | Membebaskan tagihan berstatus `unpaid` menjadi `waived` (dengan alasan) tanpa mengubah catatan kehadiran di `attendances`. |
@@ -401,7 +413,7 @@ Folder `backend/` adalah layanan **Next.js ** yang di-deploy ke **Vercel** dan m
 |---|---|
 | `firebaseAdmin.ts` | Singleton Firebase Admin SDK (`auth` & `firestore`), verifikasi Bearer token, `HttpError`, dan deteksi kuota Firestore habis. |
 | `distribusi.ts` | Validasi & eksekusi CRUD kelas, pembuatan akun praktikan massal, penempatan via NIM, distribusi Asprak, pindah anggota, serta resolusi cakupan `praktikumIds`/`labCodes` Aslab. |
-| `lateFees.ts` | Perhitungan keterlambatan berbasis waktu server & `graceMenit` lab, pembuatan invoice idempoten, dan rekonsiliasi saat penutupan sesi. |
+| `lateFees.ts` | Perhitungan keterlambatan berbasis waktu server (`openedAt`/jadwal) & `graceMenit` lab, pembuatan invoice idempoten (terlambat dan alpha), dan rekonsiliasi saat penutupan sesi. |
 | `midtrans.ts` | Pemanggilan Midtrans Snap & Status API serta verifikasi `signature_key` SHA-512 (`timingSafeEqual`). |
 | `paymentProcessor.ts` | Pemetaan status Midtrans ke status aplikasi (`pending`/`success`/`failed`) dan pembaruan atomik `payments` & `lateFees`. |
 | `notifications.ts` | Penyimpanan dokumen inbox Firestore dan pengiriman batch Expo Push Notification. |

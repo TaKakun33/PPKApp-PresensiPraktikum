@@ -28,6 +28,7 @@ export async function GET() {
       'GET /api/distribusi/anggota',
       'DELETE /api/distribusi/anggota',
       'POST /api/sessions/close',
+      'GET|POST /api/cron/close-sessions',
       'POST /api/late-fees/evaluate',
       'POST /api/late-fees/notify',
       'POST /api/late-fees/waive',

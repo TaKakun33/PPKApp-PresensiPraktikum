@@ -37,10 +37,11 @@ const DELTA_SATU_TITIK = 0.0004;
 const PADDING_WILAYAH = 1.6;
 
 /**
- * Sesi `dibuka` yang lupa ditutup asisten tetap dianggap berlangsung paling lama sampai
- * 1 jam setelah jam selesai jadwalnya; lewat dari itu diperlakukan seperti sudah ditutup.
+ * Toleransi sesi `dibuka` yang belum ditutup asisten setelah jam selesai jadwalnya.
+ * 0 = sesi ditutup otomatis tepat saat jam selesai (diperlakukan seperti sudah ditutup di aplikasi,
+ * dan ditutup di server oleh /api/cron/close-sessions).
  */
-export const BATAS_LEWAT_SESI_DIBUKA_MS = 60 * 60 * 1000;
+export const BATAS_LEWAT_SESI_DIBUKA_MS = 0;
 
 /** Koordinat valid: angka berhingga, dalam rentang bumi, dan bukan titik (0, 0) bawaan. */
 export function koordinatValid(lat: unknown, lng: unknown): boolean {
@@ -120,7 +121,7 @@ function rentangMs(sesi: Session): { mulai: number; selesai: number } | null {
 
 /**
  * Tentukan aktivitas sebuah lab pada waktu `sekarang` (epoch ms).
- * - Berlangsung: sesi yang sudah dibuka asisten (paling lama 1 jam setelah jam selesai), atau yang jamnya
+ * - Berlangsung: sesi yang sudah dibuka asisten (paling lama sampai jam selesai jadwalnya), atau yang jamnya
  *   sedang berjalan tetapi belum dibuka. Sesi yang sudah ditutup tidak dihitung.
  * - Berikutnya: sesi belum dibuka yang jam mulainya di masa depan, terdekat lebih dulu.
  */
@@ -137,7 +138,7 @@ export function hitungAktivitasLab(
     const rentang = rentangMs(sesi);
     if (!rentang) continue;
 
-    // Sesi dibuka yang sudah lewat 1 jam dari jam selesai dianggap ditutup (lupa ditutup asisten).
+    // Sesi dibuka yang sudah melewati jam selesai dianggap ditutup (lupa ditutup asisten).
     if (sesi.status === 'dibuka' && sekarang >= rentang.selesai + BATAS_LEWAT_SESI_DIBUKA_MS) continue;
 
     if (sesi.status === 'dibuka' || (sesi.status === 'belum_dibuka' && sekarang >= rentang.mulai && sekarang < rentang.selesai)) {
