@@ -1,5 +1,5 @@
 // Pengelolaan kelas (POST tambah kelas, DELETE hapus kelas) via Firebase Admin SDK.
-// Dapat digunakan oleh Aslab (sesuai cakupan mata kuliah) maupun Asprak (kelas yang diampu).
+// Hanya Aslab (sesuai cakupan mata kuliah); Asprak ditolak 403 karena hanya boleh melihat kelas & peserta.
 import { jsonResponse, optionsResponse } from '../../../../lib/cors';
 import {
   bacaBody,

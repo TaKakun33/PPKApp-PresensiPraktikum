@@ -5,7 +5,7 @@
 //   3. Aturan 1 praktikan = 1 kelas per mata kuliah lewat dokumen deterministik `enrollments/{praktikumId}_{uid}`.
 //   4. Praktikan yang sudah terdaftar (daftar sendiri / ikut matkul lain) dapat dimasukkan ke kelas baru.
 //   5. Cek bentrok jadwal Asprak & praktikan terhadap `labBookings` mendatang sebelum penempatan/pemindahan.
-//   6. Tambah & hapus kelas oleh Aslab (sesuai cakupan matkul) maupun Asprak (untuk kelas yang diampu).
+//   6. Tambah & hapus kelas HANYA oleh Aslab (sesuai cakupan matkul); Asprak hanya melihat kelas & peserta.
 import { FieldValue, type DocumentData, type Firestore } from 'firebase-admin/firestore';
 
 import { getAdminAuth, getAdminDb, HttpError, verifyRequestUser } from './firebaseAdmin';
@@ -109,7 +109,10 @@ export async function verifikasiAslab(req: Request): Promise<AslabActor> {
   return { uid, role: 'aslab', praktikumIds };
 }
 
-/** Wewenang untuk tambah/hapus kelas: Aslab (sesuai cakupan matkul) atau Asprak (kelas yang diampu). */
+/**
+ * Wewenang untuk tambah/hapus kelas: HANYA Aslab (sesuai cakupan matkul).
+ * Asprak (asisten) hanya boleh melihat kelas & peserta, sehingga permintaannya ditolak 403.
+ */
 export async function verifikasiPengelolaKelas(req: Request): Promise<KelasActor> {
   const { uid } = await verifyRequestUser(req);
   const db = getAdminDb();
@@ -120,9 +123,10 @@ export async function verifikasiPengelolaKelas(req: Request): Promise<KelasActor
     return { uid, role: 'aslab', praktikumIds };
   }
   if (role === 'asisten') {
-    return { uid, role: 'asisten' };
+    // Asprak tidak boleh menambah maupun menghapus kelas (hanya lihat kelas & peserta).
+    throw new HttpError(403, 'kelas/forbidden', 'Asprak hanya dapat melihat kelas dan peserta. Tambah/hapus kelas dilakukan oleh Aslab.');
   }
-  throw new HttpError(403, 'kelas/forbidden', 'Hanya Aslab atau Asprak yang dapat mengelola kelas.');
+  throw new HttpError(403, 'kelas/forbidden', 'Hanya Aslab yang dapat mengelola kelas.');
 }
 
 /** Pastikan Aslab memiliki wewenang atas mata kuliah `praktikumSlug`. */
@@ -325,7 +329,7 @@ function cariKelasLainMatkulSama(kelasIds: string[], slug: string, targetKelasId
   return null;
 }
 
-// Pengelolaan kelas (Tambah & Hapus Kelas oleh Aslab atau Asprak)
+// Pengelolaan kelas (Tambah & Hapus Kelas hanya oleh Aslab)
 
 export async function buatKelas(
   body: Record<string, unknown>,

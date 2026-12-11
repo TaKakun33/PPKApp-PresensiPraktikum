@@ -128,7 +128,7 @@ async function kirimPerPotongan<T>(
 const kirimKe = (path: string, body: (potongan: unknown[]) => object) => async (potongan: unknown[]) =>
   bersihkan((await panggil<{ results: unknown }>(path, { method: 'POST', body: body(potongan) })).results);
 
-// Pengelolaan kelas (tambah & hapus kelas lewat backend Admin SDK: Aslab & Asprak)
+// Pengelolaan kelas (tambah & hapus kelas lewat backend Admin SDK: hanya Aslab)
 
 export async function buatKelasBackend(input: {
   praktikum: string;
