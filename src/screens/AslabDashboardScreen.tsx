@@ -645,7 +645,7 @@ export default function AslabDashboardScreen() {
                   </Text>
                 ) : dashboard.ringkasanDenda.daftarTerbaru.length === 0 ? (
                   <Text style={styles.fineHint}>
-                    Belum ada denda keterlambatan pada periode {dashboard.rentang.label.toLowerCase()}.
+                    Belum ada denda praktikum pada periode {dashboard.rentang.label.toLowerCase()}.
                   </Text>
                 ) : !bukaDenda ? (
                   <Pressable
@@ -669,7 +669,11 @@ export default function AslabDashboardScreen() {
                               {inv.nama || 'Praktikan'} ({inv.nim || '—'})
                             </Text>
                             <Text style={styles.fineRowMeta} numberOfLines={1}>
-                              {inv.praktikum} · Telat {inv.lateMinutes} mnt · {labelTanggal(inv.tanggalSesi)}
+                              {inv.praktikum} ·{' '}
+                              {inv.eventType === 'absent_alpha'
+                                ? 'Alpha (Tanpa Izin)'
+                                : `Telat ${inv.lateMinutes} mnt`}{' '}
+                              · {labelTanggal(inv.tanggalSesi)}
                             </Text>
                           </View>
                           <View style={styles.fineRowRight}>

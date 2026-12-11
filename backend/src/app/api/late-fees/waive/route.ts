@@ -46,6 +46,7 @@ export async function POST(req: Request) {
       const inv = invSnap.data() as {
         userId?: string;
         kelasId?: string;
+        eventType?: string;
         praktikum?: string;
         amount?: number;
         status?: string;
@@ -86,17 +87,19 @@ export async function POST(req: Request) {
       return {
         changed: true as const,
         ownerUid: inv.userId ?? '',
+        eventType: inv.eventType === 'absent_alpha' ? 'absent_alpha' : 'late_attendance',
         praktikum: inv.praktikum?.trim() || 'Praktikum',
         amount: Math.round(Number(inv.amount ?? 0)),
       };
     });
 
     if (hasil.changed && hasil.ownerUid) {
+      const jenisDenda = hasil.eventType === 'absent_alpha' ? 'Denda alpha' : 'Denda keterlambatan';
       try {
         await sendServerNotification({
           userId: hasil.ownerUid,
           judul: 'Denda Dibebaskan ✅',
-          isi: `Denda keterlambatan ${hasil.praktikum} sebesar ${formatRupiahServer(hasil.amount)} dibebaskan oleh Aslab.${
+          isi: `${jenisDenda} ${hasil.praktikum} sebesar ${formatRupiahServer(hasil.amount)} dibebaskan oleh Aslab.${
             alasan ? ` Alasan: ${alasan}` : ''
           }`,
           data: { layar: 'tagihan', id: invoiceId },

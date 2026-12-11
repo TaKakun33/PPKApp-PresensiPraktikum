@@ -22,11 +22,14 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { auth, db } from '../lib/firebase';
 import {
+  DEFAULT_ALPHA_FEE_AMOUNT,
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LATE_FEE_AMOUNT,
   LATE_FEES_COLLECTION,
   LATE_FEE_CURRENCY,
   timestampToMillis,
+  type LateFeeAttendanceStatus,
+  type LateFeeEventType,
   type LateFeeInvoice,
   type LateFeeStatus,
 } from './lateFeeService';
@@ -174,11 +177,17 @@ function mapInvoiceItem(snap: DocumentSnapshot): LateFeeInvoiceItem {
   const attendedAtMs = Number(d.attendedAtMs ?? timestampToMillis(d.attendedAt) ?? 0);
   const createdAtMs = timestampToMillis(d.createdAt) ?? attendedAtMs;
   const paidAtMs = timestampToMillis(d.paidAt);
+  const eventType: LateFeeEventType =
+    d.eventType === 'absent_alpha' ? 'absent_alpha' : 'late_attendance';
+  const attendanceStatus: LateFeeAttendanceStatus =
+    d.attendanceStatus === 'alpha' || eventType === 'absent_alpha' ? 'alpha' : 'hadir';
+  const defaultAmount =
+    eventType === 'absent_alpha' ? DEFAULT_ALPHA_FEE_AMOUNT : DEFAULT_LATE_FEE_AMOUNT;
 
   return {
     id: snap.id,
     invoiceNumber: d.invoiceNumber ?? snap.id,
-    eventType: 'late_attendance',
+    eventType,
     sessionId: d.sessionId ?? '',
     kelasId: d.kelasId ?? '',
     labKode: d.labKode ?? null,
@@ -195,10 +204,10 @@ function mapInvoiceItem(snap: DocumentSnapshot): LateFeeInvoiceItem {
     attendedAtMs,
     lateMinutes: Number(d.lateMinutes ?? 0),
     minutesPastGrace: Number(d.minutesPastGrace ?? 0),
-    amount: Number(d.amount ?? DEFAULT_LATE_FEE_AMOUNT),
+    amount: Number(d.amount ?? defaultAmount),
     currency: LATE_FEE_CURRENCY,
     status: (d.status as LateFeeStatus | undefined) ?? 'unpaid',
-    attendanceStatus: 'hadir',
+    attendanceStatus,
     paymentOrderId: d.paymentOrderId ?? null,
     paidAt: d.paidAt ?? null,
     paidAtMs,
@@ -374,11 +383,24 @@ export async function createAndOpenPayment(invoiceId: string): Promise<CreatePay
   };
 }
 
-/** Buka kembali halaman pembayaran Snap yang masih pending, lalu sinkronkan status via server. */
-export async function reopenPendingPayment(payment: Pick<PaymentRecord, 'orderId' | 'redirectUrl' | 'invoiceId'>): Promise<void> {
-  if (!payment.redirectUrl) {
+/**
+ * Buka kembali halaman pembayaran Snap untuk transaksi pending, atau buat transaksi baru secara otomatis
+ * melalui backend bila transaksi sebelumnya sudah kedaluwarsa / gagal di Midtrans.
+ */
+export async function reopenPendingPayment(
+  payment: Pick<PaymentRecord, 'orderId' | 'redirectUrl' | 'invoiceId'> & {
+    expiresAtMs?: number | null;
+  },
+): Promise<void> {
+  // Selalu lewat backend `/api/payments/create` agar server memverifikasi apakah order lama masih aktif
+  // di Midtrans (reuse) atau sudah kedaluwarsa (otomatis buat transaksi baru berdurasi 10 menit).
+  if (payment.invoiceId?.trim()) {
     await createAndOpenPayment(payment.invoiceId);
     return;
+  }
+
+  if (!payment.redirectUrl) {
+    throw createAppError('payment/invalid-invoice', 'Tautan pembayaran tidak tersedia.');
   }
 
   try {

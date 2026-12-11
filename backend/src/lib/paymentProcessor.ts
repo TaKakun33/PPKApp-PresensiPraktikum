@@ -1,9 +1,10 @@
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 import { getAdminDb, HttpError } from './firebaseAdmin';
 import {
   mapInvoiceStatusFromPayment,
   mapMidtransStatus,
+  parseMidtransWibTime,
   type MidtransStatusResponse,
   type PaymentTransactionStatus,
 } from './midtrans';
@@ -60,6 +61,7 @@ export async function applyVerifiedMidtransStatus(
       status: PaymentTransactionStatus;
       midtransStatus?: string | null;
       paymentType?: string | null;
+      expiresAt?: Timestamp | null;
       pendingNotified?: boolean;
     };
 
@@ -96,16 +98,27 @@ export async function applyVerifiedMidtransStatus(
       };
     }
 
-    // 4. Cek apakah ada perubahan status atau metode pembayaran baru yang perlu diberitahukan.
+    // 4. Cek apakah ada perubahan status, batas waktu, atau metode pembayaran baru yang perlu diberitahukan.
     const statusChanged = payData.status !== nextStatus;
     const rawTrxChanged = (payData.midtransStatus ?? '') !== (midtrans.transaction_status ?? '');
     const paymentType = midtrans.payment_type ?? payData.paymentType ?? null;
+    const midtransExpiryMs = parseMidtransWibTime(midtrans.expiry_time);
+    const currentExpiryMs = payData.expiresAt?.toMillis?.() ?? 0;
+    const expiryChanged =
+      nextStatus === 'pending' && midtransExpiryMs !== null && midtransExpiryMs !== currentExpiryMs;
+    const invoiceNeedsReset = Boolean(
+      invSnap.exists &&
+        invData &&
+        invData.status === 'pending' &&
+        nextStatus === 'failed' &&
+        (!invData.paymentOrderId || invData.paymentOrderId === orderId),
+    );
     // Tandai jika praktikan sudah memilih metode bayar (mis. VA/QRIS) namun belum melunasi.
     const newlyNeedsAction =
       nextStatus === 'pending' && Boolean(midtrans.payment_type) && !payData.pendingNotified;
 
     // Jika tidak ada perubahan apa pun, hentikan lebih awal agar tidak menulis ulang Firestore (idempoten).
-    if (!statusChanged && !rawTrxChanged && !newlyNeedsAction) {
+    if (!statusChanged && !rawTrxChanged && !newlyNeedsAction && !expiryChanged && !invoiceNeedsReset) {
       return {
         found: true as const,
         invoiceId: payData.invoiceId,
@@ -127,6 +140,9 @@ export async function applyVerifiedMidtransStatus(
       transactionTime: midtrans.transaction_time ?? null,
       updatedAt: now,
     };
+    if (expiryChanged && midtransExpiryMs !== null) {
+      paymentUpdate.expiresAt = Timestamp.fromMillis(midtransExpiryMs);
+    }
     if (nextStatus === 'success') {
       paymentUpdate.paidAt = now;
     }
@@ -211,6 +227,150 @@ export async function applyVerifiedMidtransStatus(
         data: { layar: 'tagihan', id: txResult.invoiceId, orderId },
       });
     }
+  }
+
+  return {
+    found: true,
+    orderId,
+    invoiceId: txResult.invoiceId,
+    status: txResult.nextStatus,
+    changed: txResult.changed,
+  };
+}
+
+/**
+ * Menandai transaksi `pending` yang telah melewati batas waktu (`expiresAt`) sebagai `'failed'` (`expire`)
+ * dan mengembalikan status tagihan `lateFees` ke `'unpaid'` agar praktikan dapat langsung membayar ulang.
+ *
+ * Berguna terutama saat halaman Snap kedaluwarsa (`page_expiry`) sebelum praktikan memilih metode bayar,
+ * di mana Midtrans tidak mengirim webhook dan Status API mengembalikan 404.
+ */
+export async function markPaymentExpiredServer(
+  orderId: string,
+  options?: { sendNotification?: boolean },
+): Promise<SyncOutcome> {
+  const db = getAdminDb();
+  const payRef = db.collection('payments').doc(orderId);
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const paySnap = await tx.get(payRef);
+    if (!paySnap.exists) {
+      return {
+        found: false as const,
+        invoiceId: null,
+        userId: '',
+        praktikum: '',
+        amount: 0,
+        nextStatus: null,
+        changed: false,
+        wasPending: false,
+      };
+    }
+
+    const payData = paySnap.data() as {
+      invoiceId: string;
+      userId: string;
+      praktikum?: string;
+      amount: number;
+      status: PaymentTransactionStatus;
+      midtransStatus?: string | null;
+    };
+
+    if (payData.status === 'success') {
+      return {
+        found: true as const,
+        invoiceId: payData.invoiceId,
+        userId: payData.userId,
+        praktikum: payData.praktikum ?? 'Praktikum',
+        amount: Math.round(Number(payData.amount ?? 0)),
+        nextStatus: 'success' as PaymentTransactionStatus,
+        changed: false,
+        wasPending: false,
+      };
+    }
+
+    const invRef = db.collection('lateFees').doc(payData.invoiceId);
+    const invSnap = await tx.get(invRef);
+    const invData = invSnap.exists
+      ? (invSnap.data() as { status?: string; paymentOrderId?: string | null })
+      : null;
+
+    const wasPending = payData.status === 'pending';
+    const paymentNeedsUpdate = wasPending || (payData.midtransStatus ?? '') !== 'expire';
+    const invoiceNeedsReset = Boolean(
+      invSnap.exists &&
+        invData &&
+        invData.status !== 'paid' &&
+        invData.status !== 'waived' &&
+        (invData.status === 'pending' || invData.paymentOrderId === orderId) &&
+        (!invData.paymentOrderId || invData.paymentOrderId === orderId),
+    );
+
+    if (!paymentNeedsUpdate && !invoiceNeedsReset) {
+      return {
+        found: true as const,
+        invoiceId: payData.invoiceId,
+        userId: payData.userId,
+        praktikum: payData.praktikum ?? 'Praktikum',
+        amount: Math.round(Number(payData.amount ?? 0)),
+        nextStatus: 'failed' as PaymentTransactionStatus,
+        changed: false,
+        wasPending: false,
+      };
+    }
+
+    const now = FieldValue.serverTimestamp();
+    if (paymentNeedsUpdate) {
+      tx.update(payRef, {
+        status: 'failed',
+        midtransStatus: 'expire',
+        updatedAt: now,
+      });
+    }
+
+    if (invoiceNeedsReset) {
+      tx.update(invRef, {
+        status: 'unpaid',
+        paymentOrderId: null,
+        updatedAt: now,
+      });
+    }
+
+    return {
+      found: true as const,
+      invoiceId: payData.invoiceId,
+      userId: payData.userId,
+      praktikum: payData.praktikum ?? 'Praktikum',
+      amount: Math.round(Number(payData.amount ?? 0)),
+      nextStatus: 'failed' as PaymentTransactionStatus,
+      changed: true,
+      wasPending,
+    };
+  });
+
+  if (!txResult.found) {
+    return {
+      found: false,
+      orderId,
+      invoiceId: null,
+      status: null,
+      changed: false,
+    };
+  }
+
+  if (
+    options?.sendNotification !== false &&
+    txResult.wasPending &&
+    txResult.userId &&
+    txResult.invoiceId
+  ) {
+    const nominalTeks = formatRupiahServer(txResult.amount);
+    await sendServerNotification({
+      userId: txResult.userId,
+      judul: 'Pembayaran Denda Kedaluwarsa ⏰',
+      isi: `Batas waktu pembayaran denda ${txResult.praktikum} (${nominalTeks}) telah habis. Silakan lakukan pembayaran ulang.`,
+      data: { layar: 'tagihan', id: txResult.invoiceId, orderId },
+    });
   }
 
   return {

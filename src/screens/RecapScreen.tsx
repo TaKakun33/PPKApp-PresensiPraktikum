@@ -27,6 +27,7 @@ import {
   toDateFromValue,
   waktuSesiLewat,
 } from '../utils/rekap';
+import { formatRupiah } from '../utils/paymentFormat';
 import { useNamaKelas } from '../hooks/useNamaKelas';
 
 /**
@@ -348,9 +349,20 @@ export default function RecapScreen() {
               Terlambat · {item.telatMenit} mnt
               {item.dendaStatus === 'paid'
                 ? ' (Denda lunas)'
-                : item.dendaStatus === 'unpaid' || item.dendaStatus === 'pending'
-                  ? ' (Ada denda)'
-                  : ''}
+                : item.dendaStatus === 'waived'
+                  ? ' (Denda dibebaskan)'
+                  : item.dendaStatus === 'unpaid' || item.dendaStatus === 'pending'
+                    ? ' (Ada denda)'
+                    : ''}
+            </Text>
+          ) : null}
+          {item.status === 'tidak' && item.dendaStatus ? (
+            <Text style={styles.alphaFeeTag}>
+              {item.dendaStatus === 'paid'
+                ? 'Denda alpha lunas'
+                : item.dendaStatus === 'waived'
+                  ? 'Denda dibebaskan'
+                  : `Denda alpha · ${formatRupiah(item.dendaNominal ?? 15000)}`}
             </Text>
           ) : null}
           {item.status === 'hadir' && item.manual ? (
@@ -684,6 +696,7 @@ const styles = StyleSheet.create({
   timeContainer: { alignItems: 'flex-end', gap: 2 },
   timeLabel: { ...text.caption },
   lateTag: { fontSize: 10.5, fontFamily: font.bold, color: colors.warning, textAlign: 'right' },
+  alphaFeeTag: { fontSize: 10.5, fontFamily: font.bold, color: colors.danger, textAlign: 'right' },
   manualTag: { fontSize: 10.5, fontFamily: font.semibold, color: colors.textSecondary, textAlign: 'right' },
   timeValue: { fontSize: 11.5, fontFamily: font.bold, color: colors.text, textAlign: 'right' },
   emptyWrap: { flex: 1 },

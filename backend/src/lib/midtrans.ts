@@ -1,5 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+/** Batas waktu pembayaran Midtrans Snap (dalam menit). */
+export const DEFAULT_PAYMENT_EXPIRY_MINUTES = 10;
+
 /** Status standar transaksi pembayaran di koleksi `payments`. */
 export type PaymentTransactionStatus = 'pending' | 'success' | 'failed';
 /** Status tagihan denda di koleksi `lateFees`. */
@@ -27,6 +30,7 @@ export type MidtransStatusResponse = {
   payment_type?: string;
   transaction_time?: string;
   settlement_time?: string;
+  expiry_time?: string;
 };
 
 /**
@@ -174,9 +178,163 @@ export function generatePaymentOrderId(prefix = 'PPK'): string {
   return `${prefix}-${ts}-${rand}`.slice(0, 50);
 }
 
+/** Tanggal hari ini (YYYY-MM-DD) menurut zona waktu WIB (UTC+7). */
+export function hariIniWibPayment(nowMs = Date.now()): string {
+  return new Date(nowMs + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/** Epoch ms untuk akhir hari praktikum (`YYYY-MM-DD 23:59:59.999 WIB`), atau `null` bila format tidak valid. */
+export function akhirHariWibMs(tanggalSesi?: string | null): number | null {
+  const clean = (tanggalSesi ?? '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  return Date.UTC(y, m - 1, d, 23 - 7, 59, 59, 999);
+}
+
+export type PaymentSameDayWindow = {
+  allowed: boolean;
+  reason: 'ok' | 'before_day' | 'after_day';
+  todayWib: string;
+  sessionDate: string | null;
+  endOfDayMs: number | null;
+  remainingDayMinutes: number | null;
+};
+
+/**
+ * Validasi aturan pembayaran denda:
+ * - Boleh dibayar di luar jam praktikum,
+ * - Namun HARUS dilakukan pada hari yang sama dengan tanggal praktikum (`tanggalSesi`, zona waktu WIB, maks. 23:59 WIB).
+ */
+export function checkPaymentSameDayWindow(
+  tanggalSesi?: string | null,
+  nowMs = Date.now(),
+): PaymentSameDayWindow {
+  const todayWib = hariIniWibPayment(nowMs);
+  const clean = (tanggalSesi ?? '').trim();
+  const endOfDayMs = akhirHariWibMs(clean);
+  if (!endOfDayMs) {
+    return {
+      allowed: true,
+      reason: 'ok',
+      todayWib,
+      sessionDate: null,
+      endOfDayMs: null,
+      remainingDayMinutes: null,
+    };
+  }
+
+  if (todayWib < clean) {
+    return {
+      allowed: false,
+      reason: 'before_day',
+      todayWib,
+      sessionDate: clean,
+      endOfDayMs,
+      remainingDayMinutes: null,
+    };
+  }
+
+  if (todayWib > clean) {
+    return {
+      allowed: false,
+      reason: 'after_day',
+      todayWib,
+      sessionDate: clean,
+      endOfDayMs,
+      remainingDayMinutes: 0,
+    };
+  }
+
+  const remainingMs = Math.max(0, endOfDayMs - nowMs);
+  return {
+    allowed: true,
+    reason: 'ok',
+    todayWib,
+    sessionDate: clean,
+    endOfDayMs,
+    remainingDayMinutes: Math.max(1, Math.ceil(remainingMs / 60_000)),
+  };
+}
+
+/**
+ * Hitung durasi transaksi Snap efektif (maksimal 10 menit, dan tidak melewati akhir hari praktikum 23:59 WIB).
+ */
+export function resolveEffectiveSnapDurationMinutes(
+  tanggalSesi?: string | null,
+  nowMs = Date.now(),
+  defaultMinutes = DEFAULT_PAYMENT_EXPIRY_MINUTES,
+): number {
+  const window = checkPaymentSameDayWindow(tanggalSesi, nowMs);
+  if (window.remainingDayMinutes === null) return defaultMinutes;
+  return Math.max(1, Math.min(defaultMinutes, window.remainingDayMinutes));
+}
+
+/**
+ * Mem-parse format waktu Midtrans (`"YYYY-MM-DD HH:mm:ss"` WIB atau ISO string) menjadi epoch ms.
+ * Mengembalikan `null` jika kosong atau tidak valid.
+ */
+export function parseMidtransWibTime(value?: string | null): number | null {
+  const clean = (value ?? '').trim();
+  if (!clean) return null;
+  const normalized = clean.includes('T') ? clean : `${clean.replace(' ', 'T')}+07:00`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Mengecek apakah batas waktu transaksi (`expiresAtMs`) sudah terlewati (dengan optional buffer).
+ */
+export function isPaymentExpiredAt(
+  expiresAtMs: number | null | undefined,
+  nowMs = Date.now(),
+  bufferMs = 0,
+): boolean {
+  if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0) {
+    return false;
+  }
+  return nowMs + bufferMs >= expiresAtMs;
+}
+
+/**
+ * Membentuk konfigurasi `expiry` (masa berlaku kanal pembayaran) & `page_expiry`
+ * (masa berlaku halaman/token Snap, minimal 5 menit sesuai aturan Midtrans).
+ */
+export function buildSnapExpiryPayload(durationMinutes = DEFAULT_PAYMENT_EXPIRY_MINUTES): {
+  expiry: { unit: 'minutes'; duration: number };
+  page_expiry: { unit: 'minutes'; duration: number };
+} {
+  const safeDuration =
+    typeof durationMinutes === 'number' && Number.isFinite(durationMinutes) && durationMinutes >= 1
+      ? Math.round(durationMinutes)
+      : DEFAULT_PAYMENT_EXPIRY_MINUTES;
+  return {
+    expiry: {
+      unit: 'minutes',
+      duration: safeDuration,
+    },
+    page_expiry: {
+      unit: 'minutes',
+      duration: Math.max(5, safeDuration),
+    },
+  };
+}
+
+/** Mengecek apakah error dari `fetchMidtransStatus` menandakan transaksi belum/tidak ada (404). */
+export function isMidtransNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\b404\b/.test(msg);
+}
+
+/** Mengecek apakah payload Midtrans Status API menyatakan transaksi belum terdaftar (status_code 404). */
+export function isMidtransNotFoundResponse(status?: MidtransStatusResponse | null): boolean {
+  return !status || status.status_code === '404' || !status.transaction_status;
+}
+
 /**
  * Membuat transaksi pembayaran baru ke Midtrans Snap API (`POST /snap/v1/transactions`).
- * Mengirim detail order, item denda, data praktikan, batas waktu (`durationMinutes`),
+ * Mengirim detail order, item denda, data praktikan, batas waktu (`durationMinutes`, default 10 menit),
  * serta deep link callback selesai, lalu mengembalikan `{ token, redirectUrl }`.
  */
 export async function createSnapTransaction(params: {
@@ -189,7 +347,7 @@ export async function createSnapTransaction(params: {
   durationMinutes?: number;
 }): Promise<{ token: string; redirectUrl: string }> {
   const serverKey = getMidtransServerKey();
-  const duration = params.durationMinutes ?? 60;
+  const duration = params.durationMinutes ?? DEFAULT_PAYMENT_EXPIRY_MINUTES;
   // Deep link tujuan setelah praktikan selesai bertransaksi di halaman Midtrans Snap.
   const finishUrl =
     process.env.APP_FINISH_REDIRECT_URL?.trim() || 'ppkapppresensipraktikum://pembayaran-selesai';
@@ -219,10 +377,7 @@ export async function createSnapTransaction(params: {
         first_name: params.customerName.slice(0, 50) || 'Praktikan',
         ...(params.customerEmail ? { email: params.customerEmail } : {}),
       },
-      expiry: {
-        unit: 'minutes',
-        duration,
-      },
+      ...buildSnapExpiryPayload(duration),
       callbacks: {
         finish: finishUrl,
       },

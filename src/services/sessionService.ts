@@ -32,6 +32,7 @@ import type { StatusIzin, StatusSesi } from "../lib/constants";
 import { auth, db } from "../lib/firebase";
 import type { Attendance, ClassDoc, LeaveRequest, Profile, Session } from "../lib/types";
 import { dataKodePresensi } from "./attendanceService";
+import { evaluateAndCreateLateFee } from "./lateFeeService";
 import { BATAS_LEWAT_SESI_DIBUKA_MS } from "../utils/aktivitasLab";
 import { formatTanggal } from "../utils/format";
 import { labMendukungPraktikum } from "../utils/labSchema";
@@ -521,6 +522,14 @@ export async function updateLeaveStatus(
       `Pengajuan izinmu untuk sesi ${request.praktikum} telah ${status}.`,
       { layar: "izin", id: leaveId, penting: true },
     );
+
+    // Jika izin ditolak setelah sesi ditutup (praktikan tidak hadir), server otomatis membentuk denda alpha Rp 15.000.
+    if (status === STATUS_IZIN.DITOLAK && request.sessionId && request.userId) {
+      await evaluateAndCreateLateFee({
+        sessionId: request.sessionId,
+        userId: request.userId,
+      });
+    }
   });
 }
 

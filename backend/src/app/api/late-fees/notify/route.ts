@@ -42,6 +42,7 @@ export async function POST(req: Request) {
         userId?: string;
         kelasId?: string;
         sessionId?: string;
+        eventType?: string;
         praktikum?: string;
         lateMinutes?: number;
         amount?: number;
@@ -74,7 +75,14 @@ export async function POST(req: Request) {
       }
 
       if (inv.notifiedCreatedAt || inv.status === 'paid' || inv.status === 'waived') {
-        return { shouldNotify: false as const, ownerUid, praktikum: '', lateMinutes: 0, amount: 0 };
+        return {
+          shouldNotify: false as const,
+          ownerUid,
+          eventType: 'late_attendance',
+          praktikum: '',
+          lateMinutes: 0,
+          amount: 0,
+        };
       }
 
       tx.update(invRef, {
@@ -84,6 +92,7 @@ export async function POST(req: Request) {
       return {
         shouldNotify: true as const,
         ownerUid,
+        eventType: inv.eventType === 'absent_alpha' ? 'absent_alpha' : 'late_attendance',
         praktikum: inv.praktikum?.trim() || 'Praktikum',
         lateMinutes: Number(inv.lateMinutes ?? 0),
         amount: Math.round(Number(inv.amount ?? 0)),
@@ -92,10 +101,13 @@ export async function POST(req: Request) {
 
     if (result.shouldNotify) {
       const nominalTeks = formatRupiahServer(result.amount);
+      const isAlpha = result.eventType === 'absent_alpha';
       await sendServerNotification({
         userId: result.ownerUid,
-        judul: 'Tagihan Denda Baru 🧾',
-        isi: `Kamu tercatat terlambat ${result.lateMinutes} menit pada sesi ${result.praktikum}. Tagihan denda sebesar ${nominalTeks} telah dibuat.`,
+        judul: isAlpha ? 'Tagihan Denda Alpha 🧾' : 'Tagihan Denda Baru 🧾',
+        isi: isAlpha
+          ? `Kamu tercatat tidak hadir tanpa izin (alpha) pada sesi ${result.praktikum}. Tagihan denda sebesar ${nominalTeks} telah dibuat.`
+          : `Kamu tercatat terlambat ${result.lateMinutes} menit pada sesi ${result.praktikum}. Tagihan denda sebesar ${nominalTeks} telah dibuat.`,
         data: { layar: 'tagihan', id: invoiceId },
       });
     }

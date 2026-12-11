@@ -15,19 +15,22 @@ import { useAuth } from '../context/AuthContext';
 import {
   createAndOpenPayment,
   isPaymentBackendConfigured,
-  reopenPendingPayment,
   subscribeMyInvoices,
   subscribeMyPayments,
   syncPaymentStatus,
   type LateFeeInvoiceItem,
   type PaymentRecord,
 } from '../services/paymentService';
+import { getErrorCode } from '../services/serviceUtils';
 import { labelTanggal } from '../services/sessionService';
 import { formatTanggalJam } from '../utils/format';
 import {
   formatMetodePembayaran,
   formatRupiah,
+  formatSisaWaktuPembayaran,
+  PAYMENT_EXPIRY_MINUTES,
   resolveInvoiceDisplayStatus,
+  statusHariPembayaran,
   type DisplayInvoiceStatus,
 } from '../utils/paymentFormat';
 
@@ -71,6 +74,7 @@ export default function PaymentScreen() {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (!uid) return;
@@ -117,6 +121,20 @@ export default function PaymentScreen() {
     return map;
   }, [payments]);
 
+  const hasActiveUnsettled = useMemo(
+    () =>
+      invoices.some((inv) => inv.status !== 'paid' && inv.status !== 'waived') ||
+      payments.some((p) => p.status === 'pending'),
+    [invoices, payments],
+  );
+
+  // Perbarui jam lokal tiap 15 detik selama ada tagihan aktif agar batas 10 menit & batas hari (23:59 WIB) langsung terpantau.
+  useEffect(() => {
+    if (!hasActiveUnsettled) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [hasActiveUnsettled]);
+
   const ringkasan = useMemo(() => {
     let totalBelumLunasNominal = 0;
     let belumLunasCount = 0;
@@ -124,17 +142,24 @@ export default function PaymentScreen() {
     let lunasCount = 0;
 
     for (const inv of invoices) {
+      const latestPayment = latestPaymentByInvoice.get(inv.id);
+      const displayStatus = resolveInvoiceDisplayStatus(
+        inv.status,
+        latestPayment?.status,
+        latestPayment?.expiresAtMs,
+        nowMs,
+      );
       if (inv.status === 'paid') {
         lunasCount += 1;
       } else if (inv.status !== 'waived') {
         belumLunasCount += 1;
         totalBelumLunasNominal += inv.amount;
-        if (inv.status === 'pending') pendingCount += 1;
+        if (displayStatus === 'pending') pendingCount += 1;
       }
     }
 
     return { totalBelumLunasNominal, belumLunasCount, pendingCount, lunasCount };
-  }, [invoices]);
+  }, [invoices, latestPaymentByInvoice, nowMs]);
 
   const filteredInvoices = useMemo(() => {
     const list = invoices.filter((inv) => {
@@ -152,20 +177,22 @@ export default function PaymentScreen() {
     });
   }, [invoices, filter, focusInvoiceId]);
 
-  const handlePay = async (inv: LateFeeInvoiceItem, pendingPayment?: PaymentRecord) => {
+  const handlePay = async (inv: LateFeeInvoiceItem) => {
     if (processingId || syncingId) return;
     setInfoNotice(null);
     setProcessingId(inv.id);
     try {
-      if (inv.status === 'pending' && pendingPayment?.status === 'pending' && pendingPayment.redirectUrl) {
-        await reopenPendingPayment(pendingPayment);
-      } else {
-        await createAndOpenPayment(inv.id);
-      }
+      // Selalu lewat backend `/api/payments/create` agar server memverifikasi transaksi pending sebelumnya:
+      // jika masih aktif akan dilanjutkan (reuse), jika sudah kedaluwarsa otomatis dibuatkan transaksi baru 10 menit.
+      await createAndOpenPayment(inv.id);
       setInfoNotice(
         'Memverifikasi status pembayaran dari server Midtrans... Status tagihan akan diperbarui otomatis.',
       );
     } catch (err) {
+      if (getErrorCode(err) === 'payment/already-settled') {
+        setInfoNotice('Tagihan ini sudah terverifikasi lunas atau telah dibebaskan.');
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Gagal memulai pembayaran Midtrans.';
       Alert.alert('Pembayaran Gagal Dimulai', msg);
     } finally {
@@ -229,14 +256,14 @@ export default function PaymentScreen() {
       <View style={styles.hero}>
         <View style={styles.heroCircleLarge} />
         <View style={styles.heroCircleSmall} />
-        <Text style={styles.heroOverline}>TAGIHAN DENDA KETERLAMBATAN</Text>
+        <Text style={styles.heroOverline}>TAGIHAN DENDA PRAKTIKUM</Text>
         <Text style={styles.heroAmount}>{formatRupiah(ringkasan.totalBelumLunasNominal)}</Text>
         <Text style={styles.heroSub}>
           {ringkasan.belumLunasCount > 0
             ? `${ringkasan.belumLunasCount} tagihan belum lunas${
                 ringkasan.pendingCount > 0 ? ` (${ringkasan.pendingCount} menunggu pembayaran)` : ''
               }`
-            : 'Tidak ada tunggakan denda keterlambatan saat ini'}
+            : 'Tidak ada tunggakan denda praktikum saat ini'}
         </Text>
 
         <View style={styles.heroFooter}>
@@ -295,7 +322,7 @@ export default function PaymentScreen() {
       <View style={styles.policyHint}>
         <Ionicons name="shield-checkmark-outline" size={15} color={colors.textSecondary} />
         <Text style={styles.policyHintText}>
-          Transaksi diproses melalui Midtrans Sandbox &amp; diverifikasi server. Pelunasan denda tidak mengubah status kehadiran presensimu.
+          Pembayaran dapat dilakukan di luar jam praktikum selama masih di hari yang sama (maks. 23:59 WIB). Tiap transaksi berlaku {PAYMENT_EXPIRY_MINUTES} menit &amp; bisa bayar ulang jika kedaluwarsa.
         </Text>
       </View>
 
@@ -310,22 +337,35 @@ export default function PaymentScreen() {
                   ? 'Belum Ada Tagihan Lunas'
                   : 'Belum Ada Tagihan Denda'
             }
-            message="Tagihan denda keterlambatan presensi praktikum (jika melewati grace period) akan muncul di halaman ini."
+            message="Tagihan denda keterlambatan atau ketidakhadiran tanpa izin (alpha) akan muncul di halaman ini."
           />
         </View>
       ) : (
         <View style={styles.list}>
           {filteredInvoices.map((inv) => {
             const latestPayment = latestPaymentByInvoice.get(inv.id);
-            const displayStatus = resolveInvoiceDisplayStatus(inv.status, latestPayment?.status);
+            const displayStatus = resolveInvoiceDisplayStatus(
+              inv.status,
+              latestPayment?.status,
+              latestPayment?.expiresAtMs,
+              nowMs,
+            );
             const badge = STATUS_CHIP[displayStatus];
             const highlighted = Boolean(focusInvoiceId && inv.id === focusInvoiceId);
             const busyPay = processingId === inv.id;
             const busySync = syncingId === inv.id;
 
             const canPay = inv.status !== 'paid' && inv.status !== 'waived';
-            const isPending = displayStatus === 'pending';
+            const dayStatus = statusHariPembayaran(inv.tanggalSesi, nowMs);
+            const dayExpired = dayStatus === 'after_day';
+            const dayNotYet = dayStatus === 'before_day';
+            const canPayToday = canPay && !dayExpired && !dayNotYet;
+            const isPending = displayStatus === 'pending' && !dayExpired;
             const isRetry = displayStatus === 'failed';
+            const sisaWaktu =
+              isPending && latestPayment?.expiresAtMs
+                ? formatSisaWaktuPembayaran(latestPayment.expiresAtMs, nowMs)
+                : null;
 
             return (
               <View
@@ -359,17 +399,50 @@ export default function PaymentScreen() {
                       <Text style={styles.detailValue}>{inv.ruangan}</Text>
                     </View>
                   ) : null}
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Keterlambatan</Text>
-                    <Text style={[styles.detailValue, { color: colors.warning }]}>
-                      {inv.lateMinutes} menit (batas toleransi {inv.gracePeriodMinutes} mnt)
-                    </Text>
-                  </View>
+                  {inv.eventType === 'absent_alpha' ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>Jenis Denda</Text>
+                      <Text style={[styles.detailValue, { color: colors.danger }]}>
+                        Alpha (Tidak Hadir Tanpa Izin)
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>Keterlambatan</Text>
+                      <Text style={[styles.detailValue, { color: colors.warning }]}>
+                        {inv.lateMinutes} menit (batas toleransi {inv.gracePeriodMinutes} mnt)
+                      </Text>
+                    </View>
+                  )}
                   {latestPayment?.paymentType ? (
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Metode Terakhir</Text>
                       <Text style={styles.detailValue}>
                         {formatMetodePembayaran(latestPayment.paymentType)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {canPay && inv.tanggalSesi ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>Batas Hari Bayar</Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          dayExpired ? { color: colors.danger } : undefined,
+                        ]}
+                      >
+                        {dayExpired
+                          ? `Berakhir (${labelTanggal(inv.tanggalSesi)}, 23:59 WIB)`
+                          : `${labelTanggal(inv.tanggalSesi)}, maks. 23:59 WIB`}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {isPending && latestPayment?.expiresAtMs ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>Batas Transaksi</Text>
+                      <Text style={[styles.detailValue, { color: colors.warning }]}>
+                        {formatMillis(latestPayment.expiresAtMs)}
+                        {sisaWaktu ? ` (${sisaWaktu})` : ''}
                       </Text>
                     </View>
                   ) : null}
@@ -390,21 +463,37 @@ export default function PaymentScreen() {
 
                 {canPay ? (
                   <View style={styles.actionsWrap}>
-                    <PrimaryButton
-                      label={
-                        busyPay
-                          ? 'Membuka Midtrans...'
-                          : isPending
-                            ? 'Lanjutkan Pembayaran'
-                            : isRetry
-                              ? 'Bayar Ulang'
-                              : 'Bayar dengan Midtrans'
-                      }
-                      icon={isPending ? 'open-outline' : 'card-outline'}
-                      loading={busyPay}
-                      disabled={busyPay || busySync}
-                      onPress={() => void handlePay(inv, latestPayment)}
-                    />
+                    {canPayToday ? (
+                      <PrimaryButton
+                        label={
+                          busyPay
+                            ? 'Membuka Midtrans...'
+                            : isPending
+                              ? 'Lanjutkan Pembayaran'
+                              : isRetry
+                                ? 'Bayar Ulang'
+                                : 'Bayar dengan Midtrans'
+                        }
+                        icon={isPending ? 'open-outline' : 'card-outline'}
+                        loading={busyPay}
+                        disabled={busyPay || busySync}
+                        onPress={() => void handlePay(inv)}
+                      />
+                    ) : dayExpired ? (
+                      <View style={styles.expiredDayBox}>
+                        <Ionicons name="time-outline" size={16} color={colors.danger} />
+                        <Text style={styles.expiredDayText}>
+                          Batas pembayaran di hari praktikum (23:59 WIB) telah berakhir. Pembayaran hanya dapat dilakukan pada hari yang sama dengan praktikum.
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.infoBox}>
+                        <Ionicons name="calendar-outline" size={16} color={colors.secondaryText} />
+                        <Text style={styles.infoText}>
+                          Pembayaran baru dapat dilakukan pada hari praktikum ({labelTanggal(inv.tanggalSesi)}).
+                        </Text>
+                      </View>
+                    )}
                     {isPending || inv.paymentOrderId || latestPayment ? (
                       <PrimaryButton
                         label={busySync ? 'Memeriksa Server...' : 'Cek Status Pembayaran'}
@@ -655,4 +744,21 @@ const styles = StyleSheet.create({
   amountLabel: { fontSize: 13, fontFamily: font.semibold, color: colors.textSecondary },
   amountValue: { fontSize: 19, fontFamily: font.extraBold, color: colors.text },
   actionsWrap: { gap: 8 },
+  expiredDayBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerTint,
+  },
+  expiredDayText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: font.medium,
+    color: colors.danger,
+  },
 });

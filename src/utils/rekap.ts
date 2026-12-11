@@ -5,6 +5,7 @@ import { waktuWib } from '../services/jadwalService';
 import {
   calculateLateness,
   DEFAULT_GRACE_PERIOD_MINUTES,
+  type LateFeeEventType,
   type LateFeeInvoice,
   type LateFeeStatus,
 } from '../services/lateFeeService';
@@ -62,6 +63,7 @@ export type RekapRow = {
   /** Status invoice denda dari koleksi `lateFees` jika tersedia. */
   dendaStatus: LateFeeStatus | null;
   dendaNominal: number | null;
+  dendaJenis: LateFeeEventType | null;
 };
 
 export const REKAP_LABEL: Record<RekapStatus, string> = {
@@ -94,21 +96,40 @@ function hitungInfoTelat(
   izinDiterima: boolean,
   invoice: LateFeeInvoice | undefined,
   options?: BuildRekapOptions,
-): { terlambat: boolean; telatMenit: number; dendaStatus: LateFeeStatus | null; dendaNominal: number | null } {
-  if (izinDiterima || !att) {
-    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null };
+): {
+  terlambat: boolean;
+  telatMenit: number;
+  dendaStatus: LateFeeStatus | null;
+  dendaNominal: number | null;
+  dendaJenis: LateFeeEventType | null;
+} {
+  if (izinDiterima) {
+    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null, dendaJenis: null };
+  }
+  if (!att) {
+    if (invoice && invoice.eventType === 'absent_alpha') {
+      return {
+        terlambat: false,
+        telatMenit: 0,
+        dendaStatus: invoice.status,
+        dendaNominal: invoice.amount,
+        dendaJenis: 'absent_alpha',
+      };
+    }
+    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null, dendaJenis: null };
   }
   if (invoice) {
     return {
-      terlambat: true,
+      terlambat: invoice.eventType !== 'absent_alpha',
       telatMenit: invoice.lateMinutes,
       dendaStatus: invoice.status,
       dendaNominal: invoice.amount,
+      dendaJenis: invoice.eventType,
     };
   }
   const sesi = options?.session;
   if (!sesi?.tanggal || !sesi?.waktuMulai) {
-    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null };
+    return { terlambat: false, telatMenit: 0, dendaStatus: null, dendaNominal: null, dendaJenis: null };
   }
   const calc = calculateLateness({
     tanggal: sesi.tanggal,
@@ -122,6 +143,7 @@ function hitungInfoTelat(
     telatMenit: calc.valid && calc.isLate ? calc.lateMinutes : 0,
     dendaStatus: null,
     dendaNominal: null,
+    dendaJenis: null,
   };
 }
 

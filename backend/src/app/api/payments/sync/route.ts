@@ -1,7 +1,17 @@
+import type { Timestamp } from 'firebase-admin/firestore';
+
 import { jsonResponse, optionsResponse } from '../../../../lib/cors';
 import { getAdminDb, HttpError, verifyRequestUser } from '../../../../lib/firebaseAdmin';
-import { fetchMidtransStatus } from '../../../../lib/midtrans';
-import { applyVerifiedMidtransStatus } from '../../../../lib/paymentProcessor';
+import {
+  fetchMidtransStatus,
+  isMidtransNotFoundError,
+  isMidtransNotFoundResponse,
+  isPaymentExpiredAt,
+} from '../../../../lib/midtrans';
+import {
+  applyVerifiedMidtransStatus,
+  markPaymentExpiredServer,
+} from '../../../../lib/paymentProcessor';
 
 export const runtime = 'nodejs';
 
@@ -53,20 +63,30 @@ export async function POST(req: Request) {
       throw new HttpError(404, 'payment/not-found', 'Data transaksi pembayaran tidak ditemukan.');
     }
 
-    const payData = paySnap.data() as { userId?: string; status?: string; invoiceId?: string };
+    const payData = paySnap.data() as {
+      userId?: string;
+      status?: string;
+      invoiceId?: string;
+      expiresAt?: Timestamp | null;
+    };
     if (payData.userId !== uid) {
       throw new HttpError(403, 'payment/forbidden', 'Anda tidak berhak memverifikasi transaksi pengguna lain.');
     }
+
+    const expiresAtMs = payData.expiresAt?.toMillis?.() ?? 0;
 
     // 4. Tanyakan status terbaru langsung ke Midtrans Status API.
     let verifiedStatus;
     try {
       verifiedStatus = await fetchMidtransStatus(orderId);
     } catch (err) {
-      // Jika pengguna menutup halaman Snap sebelum memilih metode bayar, Midtrans kadang mengembalikan 404
-      // karena transaksi belum diinisialisasi penuh di sisi pembayaran. Biarkan tetap pending dengan aman.
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('404')) {
+      // Jika pengguna menutup halaman Snap sebelum memilih metode bayar, Midtrans mengembalikan 404.
+      // Bila batas waktu (10 menit) sudah lewat, tandai kedaluwarsa agar praktikan dapat membayar ulang.
+      if (isMidtransNotFoundError(err)) {
+        if (payData.status === 'pending' && isPaymentExpiredAt(expiresAtMs)) {
+          const outcome = await markPaymentExpiredServer(orderId);
+          return jsonResponse({ ok: true, ...outcome });
+        }
         return jsonResponse({
           ok: true,
           found: true,
@@ -80,7 +100,11 @@ export async function POST(req: Request) {
     }
 
     // Jika status_code Midtrans '404' di dalam JSON body (transaksi Snap belum dipilih metodenya):
-    if (verifiedStatus.status_code === '404' || !verifiedStatus.transaction_status) {
+    if (isMidtransNotFoundResponse(verifiedStatus)) {
+      if (payData.status === 'pending' && isPaymentExpiredAt(expiresAtMs)) {
+        const outcome = await markPaymentExpiredServer(orderId);
+        return jsonResponse({ ok: true, ...outcome });
+      }
       return jsonResponse({
         ok: true,
         found: true,
