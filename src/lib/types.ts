@@ -40,6 +40,8 @@ export type Session = {
   id: string; praktikum: string; kelasId: string; asistenId: string;
   tanggal: string; waktuMulai: string; waktuSelesai: string; ruangan: string;
   status: StatusSesi; labKode?: string; slot?: number;
+  // Diisi serverTimestamp() saat sesi dibuka; titik mulai timer denda keterlambatan (SRS-44).
+  openedAt?: unknown;
 };
 
 export type Attendance = {

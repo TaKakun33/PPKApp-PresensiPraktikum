@@ -3,7 +3,7 @@
  *
  * Aturan bisnis wajib:
  * 1. Perbandingan berbasis server timestamp presensi (`attendances.waktuHadir`) terhadap
- *    waktu mulai sesi (WIB) + konfigurasi grace period.
+ *    waktu sesi dibuka (openedAt; fallback jadwal WIB) + konfigurasi grace period.
  * 2. Nominal denda bersifat tetap per kejadian (`DEFAULT_LATE_FEE_AMOUNT = 5000`).
  * 3. Idempotency: satu kejadian keterlambatan hanya menghasilkan TEPAT SATU invoice
  *    dengan ID deterministik `{sessionId}_{userId}` pada koleksi `lateFees`.
@@ -142,13 +142,16 @@ export function timestampToMillis(value: unknown): number | null {
 
 /**
  * Hitung keterlambatan murni dengan membandingkan waktu presensi server terhadap
- * waktu mulai sesi (WIB) dan grace period.
+ * waktu sesi DIBUKA (`openedAt`) dan grace period. Sama dengan perhitungan backend:
+ * titik mulai = max(jadwal WIB, openedAt); jika `openedAt` belum ada, pakai jadwal.
  */
 export function calculateLateness(params: {
   tanggal: string;
   waktuMulai: string;
   attendedAt: unknown;
   gracePeriodMinutes?: number;
+  /** Waktu sesi dibuka (serverTimestamp). Timer denda dimulai dari sini. */
+  openedAt?: unknown;
 }): LateCalculation {
   const graceMinutes =
     typeof params.gracePeriodMinutes === 'number' &&
@@ -157,7 +160,12 @@ export function calculateLateness(params: {
       ? params.gracePeriodMinutes
       : DEFAULT_GRACE_PERIOD_MINUTES;
 
-  const sessionStartMs = waktuWib(params.tanggal, params.waktuMulai);
+  const jadwalMs = waktuWib(params.tanggal, params.waktuMulai);
+  const openedAtMs = timestampToMillis(params.openedAt);
+  let sessionStartMs = jadwalMs;
+  if (openedAtMs !== null) {
+    sessionStartMs = Number.isNaN(jadwalMs) ? openedAtMs : Math.max(jadwalMs, openedAtMs);
+  }
   const attendedAtMs = timestampToMillis(params.attendedAt);
 
   if (Number.isNaN(sessionStartMs) || attendedAtMs === null) {

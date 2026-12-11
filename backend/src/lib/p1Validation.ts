@@ -221,13 +221,29 @@ export function resolveTrustedLateFeeConfig(sources: {
   return { gracePeriodMinutes, amount };
 }
 
+/**
+ * Titik mulai hitung keterlambatan = saat sesi DIBUKA asisten (`openedAt`, waktu server).
+ * Sesi tidak bisa dibuka sebelum jam jadwal, jadi dipakai max(jadwal, openedAt) supaya aman.
+ * Jika `openedAt` belum ada (data lama), kembali memakai jam jadwal sesi.
+ */
+export function titikMulaiTerlambatServer(jadwalMs: number, openedAtMs?: number | null): number {
+  if (typeof openedAtMs !== 'number' || !Number.isFinite(openedAtMs)) return jadwalMs;
+  if (Number.isNaN(jadwalMs)) return openedAtMs;
+  return Math.max(jadwalMs, openedAtMs);
+}
+
 export function calculateLatenessServer(params: {
   tanggal: string;
   waktuMulai: string;
   attendedAtMs: number | null;
   gracePeriodMinutes: number;
+  /** Waktu sesi dibuka (ms). Timer denda dimulai dari sini, bukan dari jadwal. */
+  openedAtMs?: number | null;
 }): LateCalculationServer {
-  const sessionStartMs = waktuWibServer(params.tanggal, params.waktuMulai);
+  const sessionStartMs = titikMulaiTerlambatServer(
+    waktuWibServer(params.tanggal, params.waktuMulai),
+    params.openedAtMs,
+  );
   const attendedAtMs = params.attendedAtMs;
   if (Number.isNaN(sessionStartMs) || attendedAtMs === null) {
     return {

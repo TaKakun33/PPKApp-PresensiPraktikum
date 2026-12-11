@@ -55,9 +55,9 @@ export type RekapRow = {
   manual: boolean;
   /** Dokumen izin ajuan praktikan di sesi ini (status apa pun), atau null. */
   leave: LeaveRequest | null;
-  /** True jika waktu hadir melampaui waktu mulai sesi + grace period (dan tidak berizin diterima). */
+  /** True jika waktu hadir melampaui waktu sesi dibuka + grace period (dan tidak berizin diterima). */
   terlambat: boolean;
-  /** Selisih menit melewati waktu mulai sesi saat terlambat. */
+  /** Selisih menit melewati waktu sesi dibuka saat terlambat. */
   telatMenit: number;
   /** Status invoice denda dari koleksi `lateFees` jika tersedia. */
   dendaStatus: LateFeeStatus | null;
@@ -84,7 +84,7 @@ export function waktuSesiLewat(session: Session | null, now: number): boolean {
 }
 
 export type BuildRekapOptions = {
-  session?: Pick<Session, 'tanggal' | 'waktuMulai'> | null;
+  session?: Pick<Session, 'tanggal' | 'waktuMulai' | 'openedAt'> | null;
   gracePeriodMinutes?: number;
   lateFees?: LateFeeInvoice[];
 };
@@ -114,6 +114,7 @@ function hitungInfoTelat(
     tanggal: sesi.tanggal,
     waktuMulai: sesi.waktuMulai,
     attendedAt: att.waktuHadir,
+    openedAt: sesi.openedAt,
     gracePeriodMinutes: options?.gracePeriodMinutes ?? DEFAULT_GRACE_PERIOD_MINUTES,
   });
   return {

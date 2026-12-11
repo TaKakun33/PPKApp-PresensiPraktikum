@@ -223,7 +223,7 @@ export async function evaluateAndCreateLateFeeServer(params: {
   const invRef = db.collection('lateFees').doc(docId);
 
   const txResult = await db.runTransaction(async (tx): Promise<ServerLateFeeResult> => {
-    // Dokumen sesi tidak dibaca ulang di sini: yang dipakai hanya tanggal/jam mulai/lab/kelas (tidak berubah
+    // Dokumen sesi tidak dibaca ulang di sini: yang dipakai hanya tanggal/jam mulai/openedAt/lab/kelas (tidak berubah
     // selama sesi dibuka), dan sudah terbaca di atas. Hanya data yang bisa berubah yang dibaca di transaksi.
     const [txAttSnap, txLeaveSnap, txInvSnap] = await Promise.all([
       tx.get(attRef),
@@ -256,6 +256,8 @@ export async function evaluateAndCreateLateFeeServer(params: {
       waktuMulai: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
       attendedAtMs,
       gracePeriodMinutes: config.gracePeriodMinutes,
+      // Timer denda dimulai saat sesi dibuka (openedAt), bukan jadwal.
+      openedAtMs: timestampToMillisServer(sesi.openedAt),
     });
 
     if (!calculation.valid || !calculation.isLate) {
@@ -442,6 +444,8 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
       waktuMulai: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
       attendedAtMs: timestampToMillisServer(att.waktuHadir ?? att.checkedInAt ?? null),
       gracePeriodMinutes: config.gracePeriodMinutes,
+      // Timer denda dimulai saat sesi dibuka (openedAt), bukan jadwal.
+      openedAtMs: timestampToMillisServer(sesi.openedAt),
     });
     if (!hitungAwal.valid || !hitungAwal.isLate) {
       summary.onTime += 1;
@@ -465,6 +469,7 @@ export async function closeSessionAndEvaluateLateFeesServer(params: {
         waktuMulai: typeof sesi.waktuMulai === 'string' ? sesi.waktuMulai : '',
         attendedAtMs,
         gracePeriodMinutes: config.gracePeriodMinutes,
+        openedAtMs: timestampToMillisServer(sesi.openedAt),
       });
 
       if (!calculation.valid || !calculation.isLate) {

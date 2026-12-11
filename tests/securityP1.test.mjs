@@ -83,6 +83,45 @@ test('P1-01 calculateLatenessServer: tepat pada batas grace tidak terlambat, lew
   assert.equal(lewatBatas.minutesPastGrace, 1);
 });
 
+test('SRS-44 calculateLatenessServer: timer denda dimulai saat sesi dibuka (openedAt), bukan jadwal', () => {
+  const jadwal = waktuWibServer('2026-12-03', '08:00');
+  const dibuka = jadwal + 20 * 60_000; // asisten baru membuka sesi 08:20
+
+  // Presensi 08:25 (5 menit setelah dibuka, grace 10) -> tidak terlambat walau sudah lewat 25 menit dari jadwal.
+  const tepatWaktu = calculateLatenessServer({
+    tanggal: '2026-12-03',
+    waktuMulai: '08:00',
+    attendedAtMs: dibuka + 5 * 60_000,
+    gracePeriodMinutes: 10,
+    openedAtMs: dibuka,
+  });
+  assert.equal(tepatWaktu.valid, true);
+  assert.equal(tepatWaktu.isLate, false);
+  assert.equal(tepatWaktu.sessionStartMs, dibuka);
+
+  // Presensi 08:31 (11 menit setelah dibuka) -> terlambat 11 menit, lewat grace 1 menit.
+  const telat = calculateLatenessServer({
+    tanggal: '2026-12-03',
+    waktuMulai: '08:00',
+    attendedAtMs: dibuka + 11 * 60_000,
+    gracePeriodMinutes: 10,
+    openedAtMs: dibuka,
+  });
+  assert.equal(telat.isLate, true);
+  assert.equal(telat.lateMinutes, 11);
+  assert.equal(telat.minutesPastGrace, 1);
+
+  // Tanpa openedAt (data lama) -> kembali ke jam jadwal.
+  const tanpaOpenedAt = calculateLatenessServer({
+    tanggal: '2026-12-03',
+    waktuMulai: '08:00',
+    attendedAtMs: dibuka + 5 * 60_000,
+    gracePeriodMinutes: 10,
+  });
+  assert.equal(tanpaOpenedAt.isLate, true);
+  assert.equal(tanpaOpenedAt.sessionStartMs, jadwal);
+});
+
 test('asistenIdsFromClassData: mendukung fallback field legacy asistenId', () => {
   assert.deepEqual(asistenIdsFromClassData({ asistenIds: ['u1', 'u2'], asistenId: 'u1' }), ['u1', 'u2']);
   assert.deepEqual(asistenIdsFromClassData({ asistenId: 'u-legacy' }), ['u-legacy']);
