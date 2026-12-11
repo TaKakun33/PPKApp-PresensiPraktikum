@@ -6,14 +6,17 @@ import {
   aslabBerwenangAtasMatkul,
   calculateLatenessServer,
   cariSlotBentrok,
+  DEFAULT_ALPHA_FEE_AMOUNT,
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LATE_FEE_AMOUNT,
   enrollmentDocId,
   extractLabCodesFromProfile,
+  formatLateFeeInvoiceNumber,
   kodeKelasValid,
   normalisasiCakupanMatkulAslab,
   resolvePraktikumIdKelas,
   resolveTrustedLateFeeConfig,
+  shouldCreateAlphaFeeServer,
   waktuWibServer,
 } from '../backend/src/lib/p1Validation.ts';
 
@@ -56,9 +59,43 @@ test('P1-01 resolveTrustedLateFeeConfig: memprioritaskan labs.graceMenit dan men
   const customAmount = resolveTrustedLateFeeConfig({
     labGraceMenit: 5,
     settingsAmount: 10000,
+    settingsAlphaAmount: 20000,
   });
   assert.equal(customAmount.gracePeriodMinutes, 5);
   assert.equal(customAmount.amount, 10000);
+  assert.equal(customAmount.alphaAmount, 20000);
+  assert.equal(fallback.alphaAmount, DEFAULT_ALPHA_FEE_AMOUNT);
+  assert.equal(DEFAULT_ALPHA_FEE_AMOUNT, 15000);
+});
+
+test('denda alpha: nominal default Rp 15.000, bebas jika izin diterima, ditunda jika izin menunggu', () => {
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: false, hasAttendance: false, leaveStatus: null }),
+    'skip',
+  );
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: true, hasAttendance: true, leaveStatus: null }),
+    'skip',
+  );
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: true, hasAttendance: false, leaveStatus: 'diterima' }),
+    'exempt_excused',
+  );
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: true, hasAttendance: false, leaveStatus: 'menunggu' }),
+    'pending_leave',
+  );
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: true, hasAttendance: false, leaveStatus: 'ditolak' }),
+    'create',
+  );
+  assert.equal(
+    shouldCreateAlphaFeeServer({ sessionClosed: true, hasAttendance: false, leaveStatus: null }),
+    'create',
+  );
+
+  assert.equal(formatLateFeeInvoiceNumber('sesi123', 'user456', 'late_attendance').startsWith('INV-LF-'), true);
+  assert.equal(formatLateFeeInvoiceNumber('sesi123', 'user456', 'absent_alpha').startsWith('INV-AF-'), true);
 });
 
 test('P1-01 calculateLatenessServer: tepat pada batas grace tidak terlambat, lewat 1 ms terlambat', () => {

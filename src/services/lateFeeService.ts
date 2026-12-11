@@ -32,12 +32,15 @@ export const LATE_FEES_COLLECTION = 'lateFees';
 export const LATE_FEE_SETTINGS_DOC = 'lateFee';
 export const DEFAULT_GRACE_PERIOD_MINUTES = 15;
 export const DEFAULT_LATE_FEE_AMOUNT = 5000;
+export const DEFAULT_ALPHA_FEE_AMOUNT = 15000;
 export const LATE_FEE_CURRENCY = 'IDR' as const;
 
 const LATE_FEE_TIMEOUT_MS = 12000;
 const PAYMENT_API_BASE = (process.env.EXPO_PUBLIC_PAYMENT_API_URL ?? '').trim().replace(/\/+$/, '');
 
 export type LateFeeStatus = 'unpaid' | 'pending' | 'paid' | 'waived';
+export type LateFeeEventType = 'late_attendance' | 'absent_alpha';
+export type LateFeeAttendanceStatus = 'hadir' | 'alpha';
 
 export type LateFeeConfig = {
   gracePeriodMinutes: number;
@@ -51,7 +54,7 @@ export type LateFeeConfig = {
 export type LateFeeInvoice = {
   id: string;
   invoiceNumber: string;
-  eventType: 'late_attendance';
+  eventType: LateFeeEventType;
   sessionId: string;
   kelasId: string;
   labKode: string | null;
@@ -72,7 +75,7 @@ export type LateFeeInvoice = {
   currency: typeof LATE_FEE_CURRENCY;
   status: LateFeeStatus;
   /** Penanda eksplisit bahwa pembayaran denda tidak mengubah status kehadiran pada `attendances`. */
-  attendanceStatus: 'hadir';
+  attendanceStatus: LateFeeAttendanceStatus;
   paymentOrderId: string | null;
   paidAt: unknown | null;
   createdAt: unknown;
@@ -103,10 +106,15 @@ export function lateFeeDocId(sessionId: string, userId: string): string {
 }
 
 /** Nomor invoice deterministik yang mudah dibaca oleh modul pembayaran dan UI. */
-export function formatLateFeeInvoiceNumber(sessionId: string, userId: string): string {
+export function formatLateFeeInvoiceNumber(
+  sessionId: string,
+  userId: string,
+  eventType: LateFeeEventType = 'late_attendance',
+): string {
   const s = sessionId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'SESI';
   const u = userId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'USER';
-  return `INV-LF-${s}-${u}`;
+  const prefix = eventType === 'absent_alpha' ? 'INV-AF' : 'INV-LF';
+  return `${prefix}-${s}-${u}`;
 }
 
 export function timestampToMillis(value: unknown): number | null {
@@ -252,10 +260,16 @@ export async function getLateFeeConfig(
 
 function mapInvoice(snap: DocumentSnapshot): LateFeeInvoice {
   const data = (snap.data() ?? {}) as Partial<LateFeeInvoice>;
+  const eventType: LateFeeEventType =
+    data.eventType === 'absent_alpha' ? 'absent_alpha' : 'late_attendance';
+  const attendanceStatus: LateFeeAttendanceStatus =
+    data.attendanceStatus === 'alpha' || eventType === 'absent_alpha' ? 'alpha' : 'hadir';
+  const defaultAmount =
+    eventType === 'absent_alpha' ? DEFAULT_ALPHA_FEE_AMOUNT : DEFAULT_LATE_FEE_AMOUNT;
   return {
     id: snap.id,
     invoiceNumber: data.invoiceNumber ?? snap.id,
-    eventType: 'late_attendance',
+    eventType,
     sessionId: data.sessionId ?? '',
     kelasId: data.kelasId ?? '',
     labKode: data.labKode ?? null,
@@ -272,10 +286,10 @@ function mapInvoice(snap: DocumentSnapshot): LateFeeInvoice {
     attendedAtMs: Number(data.attendedAtMs ?? 0),
     lateMinutes: Number(data.lateMinutes ?? 0),
     minutesPastGrace: Number(data.minutesPastGrace ?? 0),
-    amount: Number(data.amount ?? DEFAULT_LATE_FEE_AMOUNT),
+    amount: Number(data.amount ?? defaultAmount),
     currency: LATE_FEE_CURRENCY,
     status: data.status ?? 'unpaid',
-    attendanceStatus: 'hadir',
+    attendanceStatus,
     paymentOrderId: data.paymentOrderId ?? null,
     paidAt: data.paidAt ?? null,
     createdAt: data.createdAt ?? null,

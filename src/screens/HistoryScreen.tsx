@@ -27,8 +27,11 @@ import { formatTanggalJam } from '../utils/format';
 import {
   formatMetodePembayaran,
   formatRupiah,
+  formatSisaWaktuPembayaran,
+  isPaymentAllowedToday,
   keteranganStatusTransaksi,
   labelStatusTransaksi,
+  resolveEffectivePaymentStatus,
   type PaymentTransactionStatus,
 } from '../utils/paymentFormat';
 
@@ -179,6 +182,19 @@ export default function HistoryScreen() {
     [sessions],
   );
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasPendingPayment = useMemo(
+    () => payments.some((p) => p.status === 'pending'),
+    [payments],
+  );
+
+  useEffect(() => {
+    if (!hasPendingPayment) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [hasPendingPayment]);
+
   const paymentSummary = useMemo(() => {
     let success = 0;
     let pending = 0;
@@ -186,10 +202,11 @@ export default function HistoryScreen() {
     let totalPaidNominal = 0;
 
     for (const p of payments) {
-      if (p.status === 'success') {
+      const effectiveStatus = resolveEffectivePaymentStatus(p.status, p.expiresAtMs, nowMs);
+      if (effectiveStatus === 'success') {
         success += 1;
         totalPaidNominal += p.amount;
-      } else if (p.status === 'pending') {
+      } else if (effectiveStatus === 'pending') {
         pending += 1;
       } else {
         failed += 1;
@@ -197,14 +214,16 @@ export default function HistoryScreen() {
     }
 
     return { success, pending, failed, totalPaidNominal };
-  }, [payments]);
+  }, [payments, nowMs]);
 
   const filteredPayments = useMemo(
     () =>
       paymentFilter === 'semua'
         ? payments
-        : payments.filter((p) => p.status === paymentFilter),
-    [payments, paymentFilter],
+        : payments.filter(
+            (p) => resolveEffectivePaymentStatus(p.status, p.expiresAtMs, nowMs) === paymentFilter,
+          ),
+    [payments, paymentFilter, nowMs],
   );
 
   const activeSelectedPayment = useMemo(
@@ -214,6 +233,13 @@ export default function HistoryScreen() {
         : null,
     [payments, selectedPayment],
   );
+  const activeSelectedPaymentStatus = activeSelectedPayment
+    ? resolveEffectivePaymentStatus(
+        activeSelectedPayment.status,
+        activeSelectedPayment.expiresAtMs,
+        nowMs,
+      )
+    : null;
 
   const handleSyncPayment = async (item: PaymentRecord) => {
     if (busyOrder) return;
@@ -492,7 +518,12 @@ export default function HistoryScreen() {
         ) : (
           <View style={styles.list}>
             {filteredPayments.map((payment) => {
-              const badge = PAYMENT_STATUS_STYLE[payment.status];
+              const effectiveStatus = resolveEffectivePaymentStatus(
+                payment.status,
+                payment.expiresAtMs,
+                nowMs,
+              );
+              const badge = PAYMENT_STATUS_STYLE[effectiveStatus];
 
               return (
                 <Pressable
@@ -500,7 +531,7 @@ export default function HistoryScreen() {
                   onPress={() => setSelectedPayment(payment)}
                   style={({ pressed }) => [styles.paymentCard, pressed && styles.pressed]}
                   accessibilityRole="button"
-                  accessibilityLabel={`Rincian transaksi ${payment.praktikum} ${labelStatusTransaksi(payment.status)}`}
+                  accessibilityLabel={`Rincian transaksi ${payment.praktikum} ${labelStatusTransaksi(effectiveStatus)}`}
                 >
                   <View style={styles.paymentCardTop}>
                     <View style={styles.paymentCardInfo}>
@@ -515,7 +546,7 @@ export default function HistoryScreen() {
                     <View style={[styles.paymentPill, { backgroundColor: badge.bg }]}>
                       <View style={[styles.paymentPillDot, { backgroundColor: badge.text }]} />
                       <Text style={[styles.paymentPillText, { color: badge.text }]}>
-                        {labelStatusTransaksi(payment.status)}
+                        {labelStatusTransaksi(effectiveStatus)}
                       </Text>
                     </View>
                   </View>
@@ -572,7 +603,7 @@ export default function HistoryScreen() {
             onPress={() => setSelectedPayment(null)}
             accessibilityLabel="Tutup detail pembayaran"
           />
-          {activeSelectedPayment ? (
+          {activeSelectedPayment && activeSelectedPaymentStatus ? (
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Rincian Transaksi</Text>
@@ -584,19 +615,19 @@ export default function HistoryScreen() {
               <View
                 style={[
                   styles.modalStatusBanner,
-                  { backgroundColor: PAYMENT_STATUS_STYLE[activeSelectedPayment.status].bg },
+                  { backgroundColor: PAYMENT_STATUS_STYLE[activeSelectedPaymentStatus].bg },
                 ]}
               >
                 <Text
                   style={[
                     styles.modalStatusTitle,
-                    { color: PAYMENT_STATUS_STYLE[activeSelectedPayment.status].text },
+                    { color: PAYMENT_STATUS_STYLE[activeSelectedPaymentStatus].text },
                   ]}
                 >
-                  {labelStatusTransaksi(activeSelectedPayment.status).toUpperCase()}
+                  {labelStatusTransaksi(activeSelectedPaymentStatus).toUpperCase()}
                 </Text>
                 <Text style={styles.modalStatusDesc}>
-                  {keteranganStatusTransaksi(activeSelectedPayment.status)}
+                  {keteranganStatusTransaksi(activeSelectedPaymentStatus)}
                 </Text>
               </View>
 
@@ -632,6 +663,17 @@ export default function HistoryScreen() {
                     {formatWaktuTransaksi(activeSelectedPayment)}
                   </Text>
                 </View>
+                {activeSelectedPaymentStatus === 'pending' && activeSelectedPayment.expiresAtMs ? (
+                  <View style={styles.paymentDetailRow}>
+                    <Text style={styles.paymentDetailLabel}>Batas Pembayaran</Text>
+                    <Text style={[styles.paymentDetailValue, { color: colors.warning }]}>
+                      {formatTanggalJam(new Date(activeSelectedPayment.expiresAtMs).toISOString())}
+                      {formatSisaWaktuPembayaran(activeSelectedPayment.expiresAtMs, nowMs)
+                        ? ` (${formatSisaWaktuPembayaran(activeSelectedPayment.expiresAtMs, nowMs)})`
+                        : ''}
+                    </Text>
+                  </View>
+                ) : null}
                 <View style={styles.paymentDetailRow}>
                   <Text style={styles.paymentDetailLabel}>Metode</Text>
                   <Text style={styles.paymentDetailValue}>
@@ -646,15 +688,17 @@ export default function HistoryScreen() {
                 </View>
               </View>
 
-              {activeSelectedPayment.status === 'pending' ? (
+              {activeSelectedPaymentStatus === 'pending' ? (
                 <View style={styles.modalActions}>
-                  <PrimaryButton
-                    label="Lanjutkan Pembayaran"
-                    size="sm"
-                    loading={busyOrder === activeSelectedPayment.orderId}
-                    disabled={busyOrder !== null}
-                    onPress={() => void handleReopenPayment(activeSelectedPayment)}
-                  />
+                  {isPaymentAllowedToday(activeSelectedPayment.tanggalSesi, nowMs) ? (
+                    <PrimaryButton
+                      label="Lanjutkan Pembayaran"
+                      size="sm"
+                      loading={busyOrder === activeSelectedPayment.orderId}
+                      disabled={busyOrder !== null}
+                      onPress={() => void handleReopenPayment(activeSelectedPayment)}
+                    />
+                  ) : null}
                   <PrimaryButton
                     label="Verifikasi Status ke Server"
                     variant="secondary"
@@ -664,9 +708,13 @@ export default function HistoryScreen() {
                     onPress={() => void handleSyncPayment(activeSelectedPayment)}
                   />
                 </View>
-              ) : activeSelectedPayment.status === 'failed' ? (
+              ) : activeSelectedPaymentStatus === 'failed' ? (
                 <PrimaryButton
-                  label="Buka Tagihan untuk Bayar Ulang"
+                  label={
+                    isPaymentAllowedToday(activeSelectedPayment.tanggalSesi, nowMs)
+                      ? 'Buka Tagihan untuk Bayar Ulang'
+                      : 'Lihat Detail Tagihan'
+                  }
                   size="sm"
                   onPress={() => {
                     const invId = activeSelectedPayment.invoiceId;

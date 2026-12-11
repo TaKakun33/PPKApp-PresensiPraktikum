@@ -3,7 +3,11 @@
 
 export const DEFAULT_GRACE_PERIOD_MINUTES = 15;
 export const DEFAULT_LATE_FEE_AMOUNT = 5000;
+export const DEFAULT_ALPHA_FEE_AMOUNT = 15000;
 export const LATE_FEE_CURRENCY = 'IDR' as const;
+
+export type LateFeeEventType = 'late_attendance' | 'absent_alpha';
+export type LateFeeAttendanceStatus = 'hadir' | 'alpha';
 
 export const POLA_SLUG_PRAKTIKUM = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Mendukung format kode kelas fleksibel: A–Z maupun A1–Z9 (mencakup A–E dan roster A1–F2). */
@@ -172,10 +176,15 @@ export function cariSlotBentrok(
   return null;
 }
 
-export function formatLateFeeInvoiceNumber(sessionId: string, userId: string): string {
+export function formatLateFeeInvoiceNumber(
+  sessionId: string,
+  userId: string,
+  eventType: LateFeeEventType = 'late_attendance',
+): string {
   const s = sessionId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'SESI';
   const u = userId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'USER';
-  return `INV-LF-${s}-${u}`;
+  const prefix = eventType === 'absent_alpha' ? 'INV-AF' : 'INV-LF';
+  return `${prefix}-${s}-${u}`;
 }
 
 export function waktuWibServer(tanggal: string, jam: string): number {
@@ -198,7 +207,8 @@ export function resolveTrustedLateFeeConfig(sources: {
   sessionGracePeriodMinutes?: unknown;
   settingsGracePeriodMinutes?: unknown;
   settingsAmount?: unknown;
-}): { gracePeriodMinutes: number; amount: number } {
+  settingsAlphaAmount?: unknown;
+}): { gracePeriodMinutes: number; amount: number; alphaAmount: number } {
   const pickGrace = (val: unknown): number | null => {
     if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 120) {
       return Math.round(val);
@@ -218,7 +228,32 @@ export function resolveTrustedLateFeeConfig(sources: {
       ? Math.round(rawAmount)
       : DEFAULT_LATE_FEE_AMOUNT;
 
-  return { gracePeriodMinutes, amount };
+  const rawAlphaAmount = sources.settingsAlphaAmount;
+  const alphaAmount =
+    typeof rawAlphaAmount === 'number' && Number.isFinite(rawAlphaAmount) && rawAlphaAmount >= 1000
+      ? Math.round(rawAlphaAmount)
+      : DEFAULT_ALPHA_FEE_AMOUNT;
+
+  return { gracePeriodMinutes, amount, alphaAmount };
+}
+
+/**
+ * Menentukan apakah praktikan tanpa presensi pada suatu sesi dikenai denda alpha:
+ * - Sesi belum ditutup atau praktikan sudah hadir -> `'skip'`
+ * - Izin berstatus `'diterima'` -> `'exempt_excused'` (bebas denda)
+ * - Izin berstatus `'menunggu'` -> `'pending_leave'` (tunggu keputusan asisten; bila nanti ditolak baru kena denda)
+ * - Tidak mengajukan izin atau izin `'ditolak'` -> `'create'` (denda alpha Rp 15.000)
+ */
+export function shouldCreateAlphaFeeServer(params: {
+  sessionClosed: boolean;
+  hasAttendance: boolean;
+  leaveStatus?: string | null;
+}): 'create' | 'exempt_excused' | 'pending_leave' | 'skip' {
+  if (!params.sessionClosed || params.hasAttendance) return 'skip';
+  const status = (params.leaveStatus ?? '').trim().toLowerCase();
+  if (status === 'diterima') return 'exempt_excused';
+  if (status === 'menunggu') return 'pending_leave';
+  return 'create';
 }
 
 /**
