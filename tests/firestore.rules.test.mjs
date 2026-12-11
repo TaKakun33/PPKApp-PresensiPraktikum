@@ -972,3 +972,145 @@ test('Pengguna tanpa autentikasi tidak dapat membaca data terlindungi', async ()
   await assertFails(getDoc(doc(db, 'labs', LAB_ID)));
   await assertFails(getDoc(doc(db, 'sessions', SESI_ID)));
 });
+
+// Satu sesi dibuka per asisten (openLocks) dan presensi manual vs izin diterima.
+const SESI_BARU_ID = 'sesi-buka-baru';
+
+async function seedSesiBelumDibuka(id, { kelasId = KELAS_ID, asistenId = ASISTEN_UID } = {}) {
+  // Jam booking 00:00-23:59 WIB hari ini agar `dalamJamBooking` selalu terpenuhi saat tes dijalankan.
+  const wib = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'sessions', id), {
+      praktikum: 'PPK',
+      kelasId,
+      asistenId,
+      tanggal: wib,
+      waktuMulai: '00:00',
+      waktuSelesai: '23:59',
+      ruangan: 'Lab AP',
+      labKode: LAB_ID,
+      slot: 1,
+      status: 'belum_dibuka',
+    });
+  });
+}
+
+function bukaSesiBatch(db, sessionId, uids, { kelasId = KELAS_ID } = {}) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'sessions', sessionId), { status: 'dibuka', openedAt: serverTimestamp() });
+  for (const uid of uids) {
+    batch.set(doc(db, 'openLocks', uid), {
+      sessionId,
+      kelasId,
+      dibukaOleh: ASISTEN_UID,
+      createdAt: serverTimestamp(),
+    });
+  }
+  return batch;
+}
+
+test('Buka sesi tanpa kunci openLocks ditolak', async () => {
+  await seedSesiBelumDibuka(SESI_BARU_ID);
+  const db = dbFor(ASISTEN_UID);
+  await assertFails(updateDoc(doc(db, 'sessions', SESI_BARU_ID), { status: 'dibuka', openedAt: serverTimestamp() }));
+});
+
+test('Buka sesi bersama kunci openLocks lolos', async () => {
+  await seedSesiBelumDibuka(SESI_BARU_ID);
+  await assertSucceeds(bukaSesiBatch(dbFor(ASISTEN_UID), SESI_BARU_ID, [ASISTEN_UID]).commit());
+});
+
+test('Asisten yang masih punya kunci tidak dapat membuka sesi kedua', async () => {
+  await seedSesiBelumDibuka(SESI_BARU_ID);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'openLocks', ASISTEN_UID), {
+      sessionId: SESI_ID,
+      kelasId: KELAS_ID,
+      dibukaOleh: ASISTEN_UID,
+      createdAt: Timestamp.now(),
+    });
+  });
+  await assertFails(bukaSesiBatch(dbFor(ASISTEN_UID), SESI_BARU_ID, [ASISTEN_UID]).commit());
+});
+
+test('Kunci openLocks tidak bisa dibuat untuk sesi yang tidak dibuka dalam batch yang sama', async () => {
+  await seedSesiBelumDibuka(SESI_BARU_ID);
+  const db = dbFor(ASISTEN_UID);
+  await assertFails(setDoc(doc(db, 'openLocks', ASISTEN_UID), {
+    sessionId: SESI_BARU_ID,
+    kelasId: KELAS_ID,
+    dibukaOleh: ASISTEN_UID,
+    createdAt: serverTimestamp(),
+  }));
+});
+
+test('Kunci openLocks: tidak bisa diubah, tidak bisa di-list, dan tidak bisa dibuat Aslab/praktikan', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'openLocks', ASISTEN_UID), {
+      sessionId: SESI_ID,
+      kelasId: KELAS_ID,
+      dibukaOleh: ASISTEN_UID,
+      createdAt: Timestamp.now(),
+    });
+  });
+  const asisten = dbFor(ASISTEN_UID);
+  await assertFails(getDocs(collection(asisten, 'openLocks')));
+  await assertFails(updateDoc(doc(asisten, 'openLocks', ASISTEN_UID), { sessionId: 'lain' }));
+  // Sesi masih dibuka -> kunci tidak boleh dihapus dari klien.
+  await assertFails(deleteDoc(doc(asisten, 'openLocks', ASISTEN_UID)));
+  await assertFails(setDoc(doc(dbFor(PRAKTIKAN_UID), 'openLocks', PRAKTIKAN_UID), {
+    sessionId: SESI_ID, kelasId: KELAS_ID, dibukaOleh: PRAKTIKAN_UID, createdAt: serverTimestamp(),
+  }));
+});
+
+test('Kunci yatim (sesi sudah ditutup) boleh dihapus pengampu kelas', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, 'sessions', 'sesi-tutup'), {
+      praktikum: 'PPK', kelasId: KELAS_ID, asistenId: ASISTEN_UID, tanggal: '2026-01-03',
+      waktuMulai: '08:00', waktuSelesai: '10:00', ruangan: 'Lab AP', labKode: LAB_ID, slot: 1, status: 'ditutup',
+    });
+    await setDoc(doc(db, 'openLocks', ASISTEN_UID), {
+      sessionId: 'sesi-tutup', kelasId: KELAS_ID, dibukaOleh: ASISTEN_UID, createdAt: Timestamp.now(),
+    });
+  });
+  await assertSucceeds(deleteDoc(doc(dbFor(ASISTEN_UID), 'openLocks', ASISTEN_UID)));
+});
+
+test('Presensi manual ditolak bila izin praktikan sudah diterima', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'leaveRequests', ATTENDANCE_ID), {
+      sessionId: SESI_ID, kelasId: KELAS_ID, asistenId: ASISTEN_UID, userId: PRAKTIKAN_UID, status: 'diterima',
+    });
+  });
+  await assertFails(setDoc(doc(dbFor(ASISTEN_UID), 'attendances', ATTENDANCE_ID), {
+    sessionId: SESI_ID,
+    kelasId: KELAS_ID,
+    userId: PRAKTIKAN_UID,
+    nama: 'Praktikan Satu',
+    nim: '1234567890',
+    waktuHadir: serverTimestamp(),
+    manual: true,
+    dicatatOleh: ASISTEN_UID,
+  }));
+});
+
+test('Presensi manual tetap lolos bila izin masih menunggu (izin ditolak otomatis di transaksi yang sama)', async () => {
+  const db = dbFor(ASISTEN_UID);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'leaveRequests', ATTENDANCE_ID), {
+    status: 'ditolak',
+    catatanAsisten: 'Dibatalkan otomatis karena asisten mencatat kamu hadir pada sesi ini.',
+  });
+  batch.set(doc(db, 'attendances', ATTENDANCE_ID), {
+    sessionId: SESI_ID,
+    kelasId: KELAS_ID,
+    userId: PRAKTIKAN_UID,
+    nama: 'Praktikan Satu',
+    nim: '1234567890',
+    waktuHadir: serverTimestamp(),
+    manual: true,
+    dicatatOleh: ASISTEN_UID,
+  });
+  await assertSucceeds(batch.commit());
+});

@@ -11,6 +11,7 @@
 import { getIdToken } from "@react-native-firebase/auth";
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -55,7 +56,7 @@ import {
 } from "./jadwalService";
 // Zhafran (feat/push-notif, SRS-35): kirim push notification saat sesi dibuka, jadwal dibuat/diubah, izin diputuskan.
 import { kirimNotifikasi } from "./notificationService";
-import { isTimeoutError, withTimeout } from "./serviceUtils";
+import { getErrorCode, isTimeoutError, withTimeout } from "./serviceUtils";
 
 /** Durasi setiap sesi praktikum: tepat 2 jam (satu slot). */
 export const DURASI_SESI_MENIT = 120;
@@ -106,8 +107,8 @@ async function getOwnedSession(sessionId: string, asistenId: string) {
   if (!snap.exists()) throw new Error("Sesi tidak ditemukan.");
 
   const sesi = { ...(snap.data() as Session), id: sessionId };
-  await getKelasDiampu(sesi.kelasId, asistenId);
-  return { ref, sesi };
+  const kelas = await getKelasDiampu(sesi.kelasId, asistenId);
+  return { ref, sesi, kelas };
 }
 
 // SESI
@@ -241,8 +242,28 @@ function kirimDiLatar(label: string, kerja: () => Promise<void>): void {
   kerja().catch((e) => console.error(`[${label}] Gagal kirim notifikasi:`, e));
 }
 
+/**
+ * Hapus kunci openLocks/{uid} yang yatim: sesi yang ditunjuk sudah tidak berstatus `dibuka` (mis. penutupan
+ * server berhasil tetapi penghapusan kunci gagal). Kunci milik sesi yang masih dibuka dibiarkan; rules
+ * kemudian menolak pembukaan sesi baru. Gagal membersihkan tidak fatal: batch pembuka tetap diperiksa rules.
+ */
+async function bersihkanKunciYatim(uid: string, sessionIdBaru: string): Promise<void> {
+  try {
+    const kunciRef = doc(db, "openLocks", uid);
+    const kunci = await withTimeout(getDoc(kunciRef), 12000);
+    if (!kunci.exists()) return;
+    const sessionId = (kunci.data() as { sessionId?: string } | undefined)?.sessionId;
+    if (!sessionId || sessionId === sessionIdBaru) return;
+    const sesiKunci = await withTimeout(getDoc(doc(db, "sessions", sessionId)), 12000);
+    if (sesiKunci.exists() && (sesiKunci.data() as Partial<Session>)?.status === "dibuka") return;
+    await withTimeout(deleteDoc(kunciRef), 12000);
+  } catch {
+    // diabaikan: rules tetap menjadi penentu
+  }
+}
+
 export async function openSession(sessionId: string, asistenId: string): Promise<void> {
-  const { ref, sesi } = await getOwnedSession(sessionId, asistenId);
+  const { ref, sesi, kelas } = await getOwnedSession(sessionId, asistenId);
   if (sesi.status === "dibuka") throw new Error("Sesi sudah dibuka.");
   if (sesi.status === "ditutup") {
     throw new Error("Sesi yang sudah ditutup tidak dapat dibuka kembali.");
@@ -252,7 +273,7 @@ export async function openSession(sessionId: string, asistenId: string): Promise
 
   // Satu asisten hanya boleh punya SATU sesi dibuka dalam satu waktu (termasuk sesi yang dibuka
   // partnernya di kelas lain yang juga dia ampu). Pemeriksaan di aplikasi: rules tidak bisa query.
-  // Sesi lama yang lupa ditutup (> 1 jam lewat jam selesai) ditutup otomatis lebih dulu agar tidak memblokir.
+  // Sesi lama yang lupa ditutup (sudah lewat jam selesai) ditutup otomatis lebih dulu agar tidak memblokir.
   const kelasAsisten = await getKelasAsisten(asistenId);
   for (const kelas of kelasAsisten) {
     const sedangDibuka = await withTimeout(
@@ -280,16 +301,37 @@ export async function openSession(sessionId: string, asistenId: string): Promise
     }
   }
 
-  // Sesi dibuka dan kode unik presensinya dibuat dalam satu batch (atomik): sesi yang dibuka
-  // selalu punya kode. Kode disimpan di koleksi terpisah karena dokumen sesi bisa dibaca praktikan.
+  // Kunci "satu sesi dibuka per asisten" (openLocks/{uid}) untuk setiap asisten pengampu kelas ini.
+  // Pemeriksaan di atas hanya pesan ramah; kuncinya yang ditegakkan firestore.rules (sesi tidak bisa
+  // dibuka bila salah satu pengampu masih punya kunci). Kunci yatim (sesinya sudah tidak dibuka) dibersihkan dulu.
+  const pengampuIds = kelas.asistenIds && kelas.asistenIds.length > 0 ? kelas.asistenIds : [kelas.asistenId];
+  for (const uid of pengampuIds) {
+    await bersihkanKunciYatim(uid, sessionId);
+  }
+
+  // Sesi dibuka, kode unik presensinya, dan kunci sesi dibuat dalam satu batch (atomik): sesi yang dibuka
+  // selalu punya kode dan kunci. Kode disimpan di koleksi terpisah karena dokumen sesi bisa dibaca praktikan.
   const batch = writeBatch(db);
   batch.update(ref, { status: "dibuka" as StatusSesi, openedAt: serverTimestamp() });
   batch.set(doc(db, "sessionCodes", sessionId), dataKodePresensi({ ...sesi, id: sessionId }, asistenId));
+  for (const uid of pengampuIds) {
+    batch.set(doc(db, "openLocks", uid), {
+      sessionId,
+      kelasId: sesi.kelasId,
+      dibukaOleh: asistenId,
+      createdAt: serverTimestamp(),
+    });
+  }
   try {
     await withTimeout(batch.commit(), 15000);
   } catch (e) {
     if (isTimeoutError(e)) {
       throw new Error("Koneksi bermasalah. Sesi belum dapat dibuka; periksa internet lalu coba lagi.");
+    }
+    if (getErrorCode(e) === "firestore/permission-denied") {
+      throw new Error(
+        "Sesi tidak dapat dibuka: masih ada sesi lain yang dibuka oleh asisten pengampu kelas ini, atau di luar jam yang dibooking. Tutup sesi lain lalu coba lagi."
+      );
     }
     throw e;
   }
@@ -357,7 +399,7 @@ export async function closeSession(sessionId: string, asistenId: string): Promis
   }
 }
 
-/** Sesi `dibuka` yang lupa ditutup: sudah lewat 1 jam dari jam selesai jadwalnya. */
+/** Sesi `dibuka` yang lupa ditutup: jam selesai jadwalnya sudah terlewati (toleransi: BATAS_LEWAT_SESI_DIBUKA_MS). */
 export function sesiLupaDitutup(sesi: Pick<Session, "status" | "tanggal" | "waktuSelesai">, sekarang: number = Date.now()): boolean {
   if (sesi.status !== "dibuka") return false;
   const selesai = waktuWib(sesi.tanggal, sesi.waktuSelesai);
@@ -365,7 +407,8 @@ export function sesiLupaDitutup(sesi: Pick<Session, "status" | "tanggal" | "wakt
 }
 
 /**
- * Tutup otomatis sesi `dibuka` yang sudah lewat 1 jam dari jam selesai sekaligus evaluasi ulang denda di server.
+ * Tutup otomatis sesi `dibuka` yang sudah lewat jam selesai sekaligus evaluasi ulang denda di server.
+ * Ini cadangan di sisi aplikasi; penutupan utama dijalankan server lewat /api/cron/close-sessions.
  */
 // Jeda antar percobaan tutup-otomatis per sesi. Layar Kelola Sesi memanggil fungsi ini tiap menit; tanpa jeda,
 // sesi yang gagal ditutup (offline, ditolak server, dll.) memicu panggilan backend berulang yang tiap kalinya

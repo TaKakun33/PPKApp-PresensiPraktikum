@@ -124,7 +124,7 @@ export default function ManageSessionScreen() {
     [currentSessionState]
   );
 
-  // Tutup otomatis sesi dibuka yang lupa ditutup (lewat 1 jam dari jam selesai). Dicek tiap data sesi
+  // Tutup otomatis sesi dibuka yang lupa ditutup (sudah lewat jam selesai). Dicek tiap data sesi
   // berubah dan tiap menit selama layar ini terbuka.
   const sessionsRef = useRef<Session[]>([]);
   useEffect(() => {
@@ -151,7 +151,7 @@ export default function ManageSessionScreen() {
   const loadError = currentSessionState?.error ?? null;
 
   // Satu asisten hanya boleh membuka satu sesi sekaligus: sesi lain terkunci selama ada yang dibuka.
-  // Sesi yang lupa ditutup (> 1 jam lewat) tidak ikut mengunci dan akan ditutup otomatis.
+  // Sesi yang lupa ditutup (sudah lewat jam selesai) tidak ikut mengunci dan akan ditutup otomatis.
   const sesiDibuka =
     sessions.find((session) => session.status === STATUS_SESI.DIBUKA && !sesiLupaDitutup(session)) ?? null;
 

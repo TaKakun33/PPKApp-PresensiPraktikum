@@ -171,7 +171,7 @@ export default function AsistenHomeScreen() {
     [classes],
   );
 
-  // Sinkronkan sesi dibuka yang sudah lewat > 1 jam dari jadwal selesai agar status di Firestore ikut tertutup.
+  // Sinkronkan sesi dibuka yang sudah lewat jam selesai jadwalnya agar status di Firestore ikut tertutup.
   const sessionsRef = useRef<Session[]>([]);
   useEffect(() => {
     sessionsRef.current = sessions ?? [];

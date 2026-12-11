@@ -25,7 +25,7 @@ const urutanTurun = (a: Session, b: Session) => urutanNaik(b, a);
  * - hariIni    : belum dibuka, jadwalnya hari ini dan jam selesainya belum lewat (belum mulai / sudah waktunya)
  * - akanDatang : belum dibuka, jadwalnya setelah hari ini
  * - terlewat   : belum pernah dibuka dan jam selesainya (WIB) sudah lewat, baik hari ini maupun sebelumnya
- * - ditutup    : sudah ditutup (termasuk sesi dibuka yang lupa ditutup lebih dari 1 jam)
+ * - ditutup    : sudah ditutup (termasuk sesi dibuka yang lupa ditutup melewati jam selesai)
  * Kelompok kosong tidak dikembalikan.
  */
 export function kelompokkanSesi(sesi: Session[], sekarang: number = Date.now()): KelompokSesi[] {
