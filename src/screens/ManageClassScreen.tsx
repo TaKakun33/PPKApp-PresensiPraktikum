@@ -198,12 +198,6 @@ export default function ManageClassScreen() {
                 <Text style={styles.subtitle}>{classes.length} kelas aktif</Text>
               </View>
             </View>
-            <View style={styles.infoBanner}>
-              <Ionicons name="information-circle-outline" size={16} color={colors.secondaryText} />
-              <Text style={styles.infoBannerText}>
-                Kamu hanya dapat melihat kelas yang diampu beserta pesertanya. Tambah/hapus kelas, distribusi peserta &amp; Asprak dikelola Aslab.
-              </Text>
-            </View>
           </View>
         }
         ListEmptyComponent={
@@ -263,22 +257,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   title: { fontSize: 19, fontFamily: font.extraBold, color: colors.text },
   subtitle: { ...text.caption },
-  infoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: colors.tint,
-  },
-  infoBannerText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 17,
-    fontFamily: font.medium,
-    color: colors.secondaryText,
-  },
   separator: { height: 12 },
   card: {
     backgroundColor: colors.card,
